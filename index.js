@@ -110,7 +110,7 @@ function buildPollRow(pollId, poll) {
     }
   }
 
-  const emojis = ['✅', '❌', '3️⃣', '4️⃣', '5️⃣'];
+  const emojis = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'];
   const row = new ActionRowBuilder();
 
   poll.options.forEach((option, index) => {
