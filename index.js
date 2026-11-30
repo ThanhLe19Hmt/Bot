@@ -18,23 +18,16 @@ const fs = require('fs');
 const path = require('path');
 const { timingSafeEqual } = require('crypto');
 
-from flask import Flask
+const http = require('node:http');
 
-import threading
+const port = Number(process.env.PORT) || 3000;
 
-app = Flask(__name__)
-
-@app.route("/")
-
-def home():
-
-    return "Bot đang chạy!"
-
-def run_web():
-
-    app.run(host="0.0.0.0", port=8080)
-
-threading.Thread(target=run_web).start()
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('Discord bot is running.');
+}).listen(port, '0.0.0.0', () => {
+  console.log(`Health check server listening on port ${port}`);
+});
 
 // ============================================================
 // ⚙️ CẤU HÌNH
