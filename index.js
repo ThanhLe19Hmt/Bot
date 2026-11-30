@@ -2637,4 +2637,16 @@ client.on('guildCreate', async guild => {
   }
 });
 
-client.login(process.env.DISCORD_TOKEN);
+const discordToken = process.env.DISCORD_TOKEN?.trim();
+
+if (!discordToken) {
+  console.error('DISCORD_TOKEN is missing. Add it in Render → Environment.');
+  process.exit(1);
+}
+
+console.log('DISCORD_TOKEN is configured; connecting to Discord...');
+
+client.login(discordToken).catch((error) => {
+  console.error('Discord login failed:', error.message);
+  process.exit(1);
+});
