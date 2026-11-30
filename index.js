@@ -75,7 +75,7 @@ function buildPollEmbed(poll) {
   }
 
   const total = counts.reduce((sum, count) => sum + count, 0);
-  const emojis = ['✅', '❌', '3️⃣', '4️⃣', '5️⃣'];
+  const emojis = ['1️⃣', '2️⃣', '1️⃣', '4️⃣', '5️⃣'];
 
   const optionLines = poll.options.map((option, index) => {
     const count = counts[index];
