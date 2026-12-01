@@ -41,7 +41,6 @@ const WORD_CHAIN_TIMEOUT = 30000;
 const WORD_CHAIN_POINTS = 10;
 const SETUP_FILE = path.join(__dirname, 'setup.json');
 const EPHEMERAL_FLAG = 64;
-const POLL_GIF_URL = 'https://cdn.discordapp.com/attachments/1570770681875005520/1576885500017508534/the-batman-who-laughs-batman.gif?ex=6b0e8c90&is=6b0d3b10&hm=c759e017c252f872ea94f01700d3afd9ff89b7912c1202352070d505c2768a0e&'; // điền URL GIF vào đây (để trống = không hiện ảnh)
 
 const POLLS_FILE = path.join(__dirname, 'polls.json');
 let polls = {};
@@ -75,7 +74,8 @@ function buildPollEmbed(poll) {
   }
 
   const total = counts.reduce((sum, count) => sum + count, 0);
-  const emojis = ['1️⃣', '2️⃣', '1️⃣', '4️⃣', '5️⃣'];
+  // Trong buildPollEmbed:
+  const emojis = poll.emojis || ['✅', '❌', '3️⃣', '4️⃣', '5️⃣'];
 
   const optionLines = poll.options.map((option, index) => {
     const count = counts[index];
@@ -96,9 +96,47 @@ function buildPollEmbed(poll) {
     .setTimestamp();
 
   if (poll.authorAvatar) embed.setThumbnail(poll.authorAvatar);
-  if (POLL_GIF_URL) embed.setImage(POLL_GIF_URL);
+  if (poll.imageUrl) embed.setImage(poll.imageUrl);
 
   return embed;
+}
+
+function parsePollOption(input, index) {
+  const fallbackEmojis = ['✅', '❌', '3️⃣', '4️⃣', '5️⃣'];
+  const text = input.trim();
+
+  // Hỗ trợ emoji tùy chỉnh của Discord, ví dụ <:yes:123456789012345678>
+  const customEmoji = text.match(/^(<a?:([A-Za-z0-9_]+):(\d{15,25})>)(.*)$/);
+  if (customEmoji) {
+    return {
+      emoji: {
+        id: customEmoji[3],
+        name: customEmoji[2],
+        animated: customEmoji[1].startsWith('<a:'),
+      },
+      label: customEmoji[4].trim(),
+    };
+  }
+
+  // Hỗ trợ emoji Unicode đứng đầu, có hoặc không có dấu cách: ✅Yes, ✅ Yes
+  const firstGrapheme = [...new Intl.Segmenter(undefined, {
+    granularity: 'grapheme',
+  }).segment(text)][0]?.segment;
+
+  if (
+    firstGrapheme &&
+    /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(firstGrapheme)
+  ) {
+    return {
+      emoji: firstGrapheme,
+      label: text.slice(firstGrapheme.length).trim(),
+    };
+  }
+
+  return {
+    emoji: fallbackEmojis[index] || '🔹',
+    label: text,
+  };
 }
 
 function buildPollRow(pollId, poll) {
@@ -110,7 +148,8 @@ function buildPollRow(pollId, poll) {
     }
   }
 
-  const emojis = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'];
+  // Trong buildPollRow:
+  const emojis = poll.emojis || ['✅', '❌', '3️⃣', '4️⃣', '5️⃣'];
   const row = new ActionRowBuilder();
 
   poll.options.forEach((option, index) => {
@@ -1893,35 +1932,47 @@ client.on('messageCreate', async (message) => {
         }
 
         const parts = pollMatch[1]
-          .split('|')
-          .map(s => s.trim())
-          .filter(Boolean);
+  .split('|')
+  .map(s => s.trim())
+  .filter(Boolean);
 
-        let target = null;
-        let kenhName = '';
-        if (parts.length && parts[parts.length - 1].startsWith('#')) {
-          kenhName = parts.pop().slice(1).trim();
-          target = findChannelByName(message.guild, kenhName);
-        }
-        if (!target) target = findNotificationChannel(message.guild);
+let target = null;
+let kenhName = '';
 
-        const question = parts.shift() || '';
-        const options = parts.slice(0, 5);
+// Cho phép đặt #kênh ở cuối, sau URL GIF
+if (parts.length && parts[parts.length - 1].startsWith('#')) {
+  kenhName = parts.pop().slice(1).trim();
+  target = findChannelByName(message.guild, kenhName);
+}
 
-        if (!question || options.length < 2) {
-          return await message.reply(
-            '❌ Syntax: `@MarvenRiz Hub (BOT) bau <question> | <option1> | <option2> [#channel]`'
-          ).catch(() => {});
-        }
-        if (
-          !target ||
-          (target.type !== ChannelType.GuildText &&
-            target.type !== ChannelType.GuildAnnouncement)
-        ) {
-          return await message.reply(
-            `❌ Channel **${kenhName || '(empty)'}** not found!`
-          ).catch(() => {});
-        }
+// URL cuối cùng được dùng làm ảnh poll
+let imageUrl = '';
+if (parts.length && /^https:\/\/\S+$/i.test(parts[parts.length - 1])) {
+  imageUrl = parts.pop();
+}
+
+if (!target) target = findNotificationChannel(message.guild);
+
+const question = parts.shift() || '';
+const parsedOptions = parts.slice(0, 5).map(parsePollOption);
+const options = parsedOptions.map(option => option.label);
+const emojis = parsedOptions.map(option => option.emoji);
+
+if (!question || options.length < 2 || options.some(option => !option)) {
+  return await message.reply(
+    '❌ Syntax: `@Sakura bau <question> | ✅Option 1 | ❌Option 2 | <GIF URL>`'
+  ).catch(() => {});
+}
+
+if (
+  !target ||
+  (target.type !== ChannelType.GuildText &&
+    target.type !== ChannelType.GuildAnnouncement)
+) {
+  return await message.reply(
+    `❌ Channel **${kenhName || '(empty)'}** not found!`
+  ).catch(() => {});
+}
 
 const sessionId = message.id;
 
@@ -1935,6 +1986,8 @@ const poll = {
   }),
   question,
   options,
+  emojis,
+  imageUrl,
   votes: {},
 };
 
