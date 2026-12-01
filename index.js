@@ -6,7 +6,7 @@ const { timingSafeEqual } = require('crypto');
 const {
   Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   ComponentType, SlashCommandBuilder, ChannelType, REST, Routes, PermissionFlagsBits,
-  ModalBuilder, TextInputBuilder, TextInputStyle,
+  ModalBuilder, TextInputBuilder, TextInputStyle, Partials,
 } = require('discord.js');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
@@ -38,7 +38,7 @@ const MENTION_TIMEOUT_MS = 30 * 60e3;
 const ROLE_AUTH_TTL_MS = 15 * 60e3;
 const ROLE_MODAL_TTL_MS = 5 * 60e3;
 const ADMIN_ROLE_NAMES = ['👑', 'Dev'];
-const SELF_ROLE_ID = '1570766228031537263';   // role mọi thành viên được tự nhận: "@Bot add role <@&ID> me"
+const SELF_ROLE_ID = '1577232073796878406';   // role mọi thành viên được tự nhận: "@Bot add role <@&ID> me"
 const SELF_ROLE_STRIKE_LIMIT = 3;             // số lần xin role không hợp lệ trong cửa sổ bên dưới → bị tắt tiếng
 const SELF_ROLE_STRIKE_WINDOW_MS = 60e3;
 const SELF_ROLE_PUNISH_MS = 30 * 60e3;
@@ -48,7 +48,7 @@ const MEDALS = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️�
 const EPH = 64;
 const eph = content => ({ content, flags: EPH });
 
-const FILES = ['setup', 'polls', 'role-panels', 'pending_messages']
+const FILES = ['setup', 'polls', 'role-panels', 'icon-panels', 'pending_messages']
   .reduce((o, n) => ({ ...o, [n]: path.join(__dirname, `${n}.json`) }), {});
 
 const TEMPLATES = [
@@ -107,11 +107,13 @@ function formatDuration(ms) {
 // ============================================================
 let polls = {};
 let rolePanels = {};
+let iconPanels = {};
 let pendingMessages = [];
 let setup = { wordChainChannelId: null, wordChainChannelName: null, chatChannelId: null, roleMentionRules: [], blockedGuilds: [] };
 
 const savePolls = () => writeJSON(FILES.polls, polls);
 const saveRolePanels = () => writeJSON(FILES['role-panels'], rolePanels);
+const saveIconPanels = () => writeJSON(FILES['icon-panels'], iconPanels);
 const savePending = () => writeJSON(FILES.pending_messages, pendingMessages);
 const saveSetup = () => writeJSON(FILES.setup, setup);
 
@@ -132,6 +134,7 @@ function loadSetup() {
 // KHỞI TẠO CLIENT & AI
 // ============================================================
 const client = new Client({
+  partials: [Partials.Message, Partials.Channel, Partials.Reaction],
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
@@ -848,10 +851,143 @@ async function handleSelfRole(message, roleText) {
   }
 }
 
+// Bảng nhận role bằng reaction: "@Bot addicon ✅= <@&ID> | GIF = https://... | #kênh"
+const EMOJI_RE = /^(<a?:([A-Za-z0-9_]+):(\d{15,25})>)/;
+const ICON_COOLDOWN_MS = 15e3;
+const iconCooldown = new Map();
+
+async function createIconPanel(message, text) {
+  const reply = content =>
+    message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+
+  const syntax =
+    '❌ Usage: `@Bot addicon ✅= @Role | GIF = https://... | #channel`';
+  const parts = text.replace(/^addicon\b/i, '').split('|').map(x => x.trim()).filter(Boolean);
+  if (!parts.length) return reply(syntax);
+
+  let gif = '';
+  let channelText = '';
+
+  for (const part of parts.slice(1)) {
+    const gifMatch = part.match(/^gif\s*=\s*(https:\/\/\S+)$/i);
+    if (gifMatch) gif = gifMatch[1];
+    else if (/^https:\/\/\S+$/i.test(part)) gif = part;
+    else if (/^#|^<#\d+>$/.test(part)) channelText = part.replace(/\.$/, '');
+  }
+
+  const custom = parts[0].match(EMOJI_RE);
+  const emoji = custom
+    ? custom[1]
+    : [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(parts[0])][0]?.segment;
+
+  if (!emoji || !(custom || /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji))) {
+    return reply(syntax);
+  }
+
+  const remainder = parts[0].slice(emoji.length).trim().replace(/^=\s*/, '');
+  const mentionId = remainder.match(/^<@&(\d+)>$/)?.[1];
+  const roleName = remainder.replace(/^@/, '').trim();
+  const role = mentionId
+    ? message.guild.roles.cache.get(mentionId)
+    : message.guild.roles.cache.find(r => r.name.toLowerCase() === roleName.toLowerCase());
+
+  if (!role) return reply(`❌ Role not found: **${roleName || mentionId || '(empty)'}**`);
+
+  const channel = channelText
+    ? await resolveChannel(message.guild, channelText)
+    : message.channel;
+
+  if (!channel) return reply(`❌ Channel not found: **${channelText}**`);
+
+  const me = message.guild.members.me;
+  if (
+    !me?.permissions.has(PermissionFlagsBits.ManageRoles) ||
+    role.managed ||
+    role.permissions.has(PermissionFlagsBits.Administrator) ||
+    role.position >= me.roles.highest.position
+  ) {
+    return reply('❌ I cannot assign this role. Check my Manage Roles permission and role hierarchy.');
+  }
+
+  try {
+    const embed = new EmbedBuilder()
+      .setColor('#FF0000')
+      .setTitle('Role available')
+      .setDescription(
+        `Created by <@${message.author.id}>\n\n` +
+        `React with ${emoji} below to receive the role.`,
+      )
+      .addFields({
+        name: 'Role',
+        value: `<@&${role.id}>`,
+        inline: true,
+      })
+      .setThumbnail(message.author.displayAvatarURL({ size: 256, extension: 'png' }))
+      .setTimestamp();
+
+    if (gif) embed.setImage(gif);
+
+    const sent = await channel.send({
+      embeds: [embed],
+      allowedMentions: { parse: [] },
+    });
+
+    await sent.react(custom ? `${custom[2]}:${custom[3]}` : emoji);
+
+    iconPanels[sent.id] = {
+      roleId: role.id,
+      key: custom ? custom[3] : emoji,
+    };
+    saveIconPanels();
+
+    return reply(`✅ Role panel for **${role.name}** created in ${channel}.`);
+  } catch (e) {
+    console.error('Error creating icon role panel:', e.message);
+    return reply('❌ Could not create the panel or add its reaction. Check the bot’s Add Reactions permission.');
+  }
+}
+
+// Reaction không thể trả lời "chỉ mình bạn thấy", nên kết quả được gửi qua DM (dự phòng: tin nhắn tự xóa sau 8 giây).
+client.on('messageReactionAdd', async (reaction, user) => {
+  try {
+    if (user.bot) return;
+    if (reaction.partial) await reaction.fetch();
+    const panel = iconPanels[reaction.message.id];
+    if (!panel || (reaction.emoji.id || reaction.emoji.name) !== panel.key) return;
+
+    reaction.users.remove(user.id).catch(() => {}); // gỡ reaction của người bấm để bảng luôn sạch và bấm lại được
+
+    const now = Date.now(), cdKey = `${reaction.message.id}:${user.id}`;
+    if (now - (iconCooldown.get(cdKey) || 0) < ICON_COOLDOWN_MS) return; // chống spam: bỏ qua im lặng
+    iconCooldown.set(cdKey, now);
+
+    const guild = reaction.message.guild;
+    const role = guild.roles.cache.get(panel.roleId), me = guild.members.me;
+    const member = await guild.members.fetch(user.id).catch(() => null);
+    let text;
+    if (!role || !member) text = '❌ Không tìm thấy role hoặc thành viên.';
+    else if (member.roles.cache.has(role.id)) text = `ℹ️ Bạn đã có role **${role.name}** rồi.`;
+    else if (!me.permissions.has(PermissionFlagsBits.ManageRoles) || role.managed
+      || role.permissions.has(PermissionFlagsBits.Administrator) || role.position >= me.roles.highest.position) {
+      text = '❌ Bot không thể cấp role này. Hãy báo quản trị viên kiểm tra quyền và thứ bậc role của bot.';
+    } else {
+      try { await member.roles.add(role, 'Thành viên bấm reaction nhận role'); text = `✅ Đã cấp role **${role.name}** cho bạn trong **${guild.name}**.`; }
+      catch (e) { console.error('Lỗi cấp role qua reaction:', e.message); text = '❌ Không cấp được role. Hãy báo quản trị viên.'; }
+    }
+
+    await user.send(text).catch(async () => {
+      const note = await reaction.message.channel.send({ content: `<@${user.id}> ${text}`, allowedMentions: { users: [user.id] } }).catch(() => null);
+      if (note) setTimeout(() => note.delete().catch(() => {}), 8000);
+    });
+  } catch (e) { console.error('Lỗi reaction role:', e.message); }
+});
+
 // Điều phối lệnh khi admin tag bot. Trả về true nếu đã xử lý.
 async function handleAdminCommand(message, text, allowAI) {
   const poll = text.match(/^(?:bau|bầu|vote|poll)\s+([\s\S]+)$/i);
   if (poll) { await createPoll(message, poll[1]); return true; }
+
+  if (/^addicon\b/i.test(text)) { await createIconPanel(message, text); return true; }
 
   if (/^addrole\b/i.test(text) && text.includes('|')) { await createRolePanel(message, text); return true; }
 
@@ -1311,6 +1447,7 @@ async function onReady() {
   loadSetup();
   polls = readJSON(FILES.polls, {});
   rolePanels = readJSON(FILES['role-panels'], {});
+  iconPanels = readJSON(FILES['icon-panels'], {});
   pendingMessages = readJSON(FILES.pending_messages, []);
 
   sweepPolls();
