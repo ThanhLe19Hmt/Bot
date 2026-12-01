@@ -29,7 +29,7 @@ const MAX_TIMEOUT_MS = 28 * 864e5;
 const TARGET_CHANNEL_NAME = '📢┃𝐍𝐨𝐭𝐢𝐟𝐢𝐜𝐚𝐭𝐢𝐨𝐧';
 const WELCOME_CHANNEL_NAME = '👋┃𝐖𝐞𝐥𝐜𝐨𝐦𝐞-𝐆𝐨𝐨𝐝𝐛𝐲𝐞';
 const BOOST_CHANNEL_NAME = 'boost';
-const DEFAULT_POLL_CHANNEL_ID = '1570770629165191178';
+const DEFAULT_POLL_CHANNEL_ID = '1577205068157943958';
 const MENTION_EVERYONE = true;
 const WORD_CHAIN_TIMEOUT = 30000;
 const WORD_CHAIN_POINTS = 10;
@@ -38,6 +38,10 @@ const MENTION_TIMEOUT_MS = 30 * 60e3;
 const ROLE_AUTH_TTL_MS = 15 * 60e3;
 const ROLE_MODAL_TTL_MS = 5 * 60e3;
 const ADMIN_ROLE_NAMES = ['👑', 'Dev'];
+const SELF_ROLE_ID = '1570766228031537263';   // role mọi thành viên được tự nhận: "@Bot add role <@&ID> me"
+const SELF_ROLE_STRIKE_LIMIT = 3;             // số lần xin role không hợp lệ trong cửa sổ bên dưới → bị tắt tiếng
+const SELF_ROLE_STRIKE_WINDOW_MS = 60e3;
+const SELF_ROLE_PUNISH_MS = 30 * 60e3;
 const TEXT_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const DEFAULT_EMOJIS = ['✅', '❌', '3️⃣', '4️⃣', '5️⃣'];
 const MEDALS = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
@@ -91,6 +95,11 @@ function parseDuration(text) {
   let total = 0;
   for (const [, n, u] of String(text).matchAll(DURATION_RE)) total += parseFloat(n.replace(',', '.')) * unitMs(u);
   return Math.round(total);
+}
+
+function formatDuration(ms) {
+  const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.round(ms % 36e5 / 6e4);
+  return [d && `${d} ngày`, h && `${h} giờ`, (m || (!d && !h)) && `${m} phút`].filter(Boolean).join(' ');
 }
 
 // ============================================================
@@ -558,12 +567,14 @@ function extractIds(text) {
   return { users: unique([...users, ...plain]), roles: unique(roles) };
 }
 
-function parseModeration(text) {
+function parseModeration(text, authorId) {
   const hit = MOD_KEYWORDS.find(([re]) => re.test(text));
   if (!hit) return null;
   const action = hit[1];
   const body = text.replace(hit[0], '').trim();
   const { users, roles } = extractIds(body);
+  const selfTarget = action === 'ADD_ROLE' && /(?:^|\s)(?:me|tôi|mình)\s*$/i.test(body);
+  if (selfTarget) users.push(authorId);
   let rest = body.replace(MENTION_TAG_RE, ' ').replace(/\d{15,25}/g, ' ');
   const minutes = action === 'TIMEOUT' ? parseDuration(rest) / 6e4 : 0;
   if (action === 'TIMEOUT') rest = rest.replace(DURATION_RE, ' ');
@@ -571,7 +582,7 @@ function parseModeration(text) {
   const isRole = action === 'ADD_ROLE';
   return {
     action, userIds: users, roleIds: roles, minutes,
-    roleNames: isRole && !roles.length ? [rest.split(/\s+(?:cho|to)(?:\s|$)/i)[0].trim()].filter(Boolean) : [],
+    roleNames: isRole && !roles.length ? [rest.replace(/\s+(?:me|tôi|mình)$/i, '').split(/\s+(?:cho|to)(?:\s|$)/i)[0].trim()].filter(Boolean) : [],
     reason: isRole ? '' : rest,
     targetName: !users.length && !isRole ? rest.split(' ')[0] : '',
   };
@@ -658,7 +669,7 @@ async function runModeration(message, act) {
         results.push(`❌ Không thể timeout Admin (${label}).`);
       } else {
         await member.timeout(timeoutMs, reason);
-        results.push(`✅ Đã timeout ${label} ${Math.round(timeoutMs / 6e4)} phút.`);
+        results.push(`✅ Đã tắt tiếng ${label} trong ${formatDuration(timeoutMs)}.`);
       }
     } catch (e) {
       console.error(`❌ Lỗi ${act.action}:`, e.message);
@@ -792,6 +803,51 @@ async function createRolePanel(message, text) {
   }
 }
 
+// Thành viên tự nhận role: "@Bot add role <@&ID> me". Chỉ role SELF_ROLE_ID được phép; xin role khác nhiều lần → tắt tiếng 30 phút.
+const SELF_ROLE_RE = /^(?:add\s*role|cấp\s*role|give\s*role|thêm\s*role)\s+([\s\S]+?)\s+(?:me|tôi|mình)$/i;
+const selfRoleStrikes = new Map();
+
+async function handleSelfRole(message, roleText) {
+  const say = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  const { guild, member } = message, me = guild.members.me;
+  const roleIds = extractIds(roleText).roles;
+
+  if (roleIds.length !== 1 || roleIds[0] !== SELF_ROLE_ID) {
+    const key = `${guild.id}:${message.author.id}`, now = Date.now();
+    const stamps = (selfRoleStrikes.get(key) || []).filter(t => now - t < SELF_ROLE_STRIKE_WINDOW_MS);
+    stamps.push(now);
+    selfRoleStrikes.set(key, stamps);
+    if (stamps.length < SELF_ROLE_STRIKE_LIMIT) {
+      return say(`❌ Bạn chỉ được tự nhận role <@&${SELF_ROLE_ID}>. Cố xin role khác tiếp ${SELF_ROLE_STRIKE_LIMIT - stamps.length} lần nữa sẽ bị tắt tiếng 30 phút.`);
+    }
+    selfRoleStrikes.delete(key);
+    const canTimeout = me.permissions.has(PermissionFlagsBits.ModerateMembers) && member
+      && member.id !== guild.ownerId && me.roles.highest.position > member.roles.highest.position;
+    if (!canTimeout) return say('⚠️ Bạn đã cố xin role không được phép nhiều lần, nhưng bot không đủ quyền để tắt tiếng bạn.');
+    try {
+      await member.timeout(SELF_ROLE_PUNISH_MS, 'Spam xin role không được phép');
+      return say(`🔇 <@${message.author.id}> đã cố xin role không được phép nhiều lần và bị tắt tiếng **30 phút**.`);
+    } catch (e) {
+      console.error('Lỗi tắt tiếng spam xin role:', e.message);
+      return say('⚠️ Không thể tắt tiếng bạn. Hãy kiểm tra quyền Moderate Members của bot.');
+    }
+  }
+
+  const role = guild.roles.cache.get(SELF_ROLE_ID);
+  if (!role) return say('❌ Không tìm thấy role này trong server.');
+  if (member.roles.cache.has(role.id)) return say(`ℹ️ Bạn đã có role **${role.name}** rồi.`);
+  if (!me.permissions.has(PermissionFlagsBits.ManageRoles) || role.managed || role.position >= me.roles.highest.position) {
+    return say('❌ Bot không thể cấp role này. Kiểm tra quyền Manage Roles và thứ bậc role của bot.');
+  }
+  try {
+    await member.roles.add(role, 'Thành viên tự nhận role');
+    return say(`✅ Đã cấp role **${role.name}** cho bạn.`);
+  } catch (e) {
+    console.error('Lỗi tự nhận role:', e.message);
+    return say('❌ Không cấp được role. Kiểm tra quyền và thứ bậc role của bot.');
+  }
+}
+
 // Điều phối lệnh khi admin tag bot. Trả về true nếu đã xử lý.
 async function handleAdminCommand(message, text, allowAI) {
   const poll = text.match(/^(?:bau|bầu|vote|poll)\s+([\s\S]+)$/i);
@@ -803,7 +859,7 @@ async function handleAdminCommand(message, text, allowAI) {
   const tagAll = text.match(/^tag\s+(?:mọi\s+người|all)\s+(\d+)\s*lần(?:\s*\/?\s*lách\s*:?\s*(.+?))?[.!]?$/i);
   if (tagRule || tagAll) { await configureMentionRule(message, tagRule || tagAll, !!tagAll); return true; }
 
-  const direct = parseModeration(text);
+  const direct = parseModeration(text, message.author.id);
   if (direct) {
     await message.channel.sendTyping().catch(() => {});
     try { await runModeration(message, direct); }
@@ -1224,9 +1280,13 @@ client.on('messageCreate', async message => {
   try {
     if (message.author.bot || !message.guild) return;
     const mentioned = botMention().test(message.content);
-    const text = message.content.replace(botMention(), '').trim();
+    const text = message.content.replace(botMention(), '').trim().normalize('NFC');
     const inWordChain = isWordChainChannel(message.channelId);
     const inChat = message.channelId === setup.chatChannelId;
+
+    // Thành viên thường: chỉ được tự nhận role cho phép
+    const selfRole = mentioned && text.match(SELF_ROLE_RE);
+    if (selfRole && !canUseAdmin(message.member, message.guild)) return await handleSelfRole(message, selfRole[1]);
 
     // Admin tag bot để ra lệnh (bầu chọn, role, ban/kick/timeout...)
     if (mentioned && text && canUseAdmin(message.member, message.guild)) {
