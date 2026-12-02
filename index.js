@@ -38,6 +38,8 @@ const MENTION_TIMEOUT_MS = 30 * 60e3;
 const ROLE_AUTH_TTL_MS = 15 * 60e3;
 const ROLE_MODAL_TTL_MS = 5 * 60e3;
 const ADMIN_ROLE_NAMES = ['👑', 'Dev'];
+const SCRIPT_STYLE = 'text'; // 'text' = chữ thường dễ đọc | 'code' = khối code chữ xanh
+const SCRIPT_CHANNEL_ID = '1523237511575375963'; // kênh lấy script (hiện trong thông báo SCRIPT)
 const SELF_ROLE_ID = '1577232073796878406';   // role mọi thành viên được tự nhận: "@Bot add role <@&ID> me"
 const SELF_ROLE_STRIKE_LIMIT = 3;             // số lần xin role không hợp lệ trong cửa sổ bên dưới → bị tắt tiếng
 const SELF_ROLE_STRIKE_WINDOW_MS = 60e3;
@@ -982,8 +984,49 @@ client.on('messageReactionAdd', async (reaction, user) => {
   } catch (e) { console.error('Lỗi reaction role:', e.message); }
 });
 
+// Cú pháp: @Bot thongbaoSCRIPT lua | <nội dung, xuống dòng bằng \n hoặc Enter> | <GIF URL> | Map: Rock Fruit | #kênh
+async function createScriptNotice(message, body) {
+  const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  const syntax = '❌ Cú pháp: `@Bot thongbaoSCRIPT lua | + Nội dung | <GIF URL> | Map: Tên map | #kênh`';
+  let lang = '', gif = '', map = '', channelText = '';
+  const rest = [];
+  for (const p of body.split('|').map(s => s.trim()).filter(Boolean)) {
+    if (/^https:\/\/\S+$/i.test(p)) gif = p;
+    else if (/^map\s*:/i.test(p)) map = p.replace(/^map\s*:\s*/i, '');
+    else if (/^#|^<#\d+>$/.test(p)) channelText = p.replace(/\.$/, '');
+    else if (!lang && !rest.length && /^[a-z0-9+#-]{1,15}$/i.test(p)) lang = p.toLowerCase();
+    else rest.push(p);
+  }
+  const content = rest.join('\n').replace(/\\n/g, '\n').split('\n').map(l => l.trim()).filter(Boolean).map(l => (/^[+-]/.test(l) ? l : `+ ${l}`))
+    .join('\n').replace(/```/g, 'ˋˋˋ').replace(/\u001b/g, '').slice(0, 3800);
+  if (!content || !channelText) return reply(syntax);
+
+  const channel = await resolveChannel(message.guild, channelText);
+  if (!channel) return reply(`❌ Không tìm thấy kênh **${channelText}**.`);
+
+  const avatar = message.author.displayAvatarURL({ size: 256, extension: 'png' });
+  const bodyText = SCRIPT_STYLE === 'code'
+    ? `\`\`\`ansi\n\u001b[2;32m${content}\u001b[0m\n\`\`\``
+    : content.split('\n').map(l => `🟢 ${l.replace(/^[+-]\s*/, '').replace(/^Added\b/i, '**Added:**')}`).join('\n');
+  const embed = new EmbedBuilder()
+    .setColor('#FF0000')
+    .setDescription(bodyText)
+    .addFields({ name: '📥 Get the script in', value: `<#${SCRIPT_CHANNEL_ID}>`, inline: true })
+    .setAuthor({ name: `📢 Announced by ${message.member?.displayName || message.author.username}`, iconURL: avatar })
+    .setFooter({ text: BOT_NAME, iconURL: message.guild.iconURL() || undefined })
+    .setTimestamp();
+  if (map) embed.addFields({ name: '🗺️ Map', value: map.slice(0, 1024), inline: true });
+  if (gif) embed.setImage(gif);
+
+  const sent = await safeSend(channel, { content: '@everyone', embeds: [embed], allowedMentions: { parse: ['everyone'] } }, 'SCRIPT');
+  return reply(sent ? `✅ Đã gửi thông báo script đến ${channel}!` : '❌ Gửi thông báo thất bại!');
+}
+
 // Điều phối lệnh khi admin tag bot. Trả về true nếu đã xử lý.
 async function handleAdminCommand(message, text, allowAI) {
+  const scriptNotice = text.match(/^thongbaoSCRIPT\b\s*([\s\S]*)$/i);
+  if (scriptNotice) { await createScriptNotice(message, scriptNotice[1]); return true; }
+
   const poll = text.match(/^(?:bau|bầu|vote|poll)\s+([\s\S]+)$/i);
   if (poll) { await createPoll(message, poll[1]); return true; }
 
