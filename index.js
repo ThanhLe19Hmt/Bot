@@ -37,7 +37,7 @@ const MENTION_WINDOW_MS = 60e3;
 const MENTION_TIMEOUT_MS = 30 * 60e3;
 const ROLE_AUTH_TTL_MS = 15 * 60e3;
 const ROLE_MODAL_TTL_MS = 5 * 60e3;
-const ADMIN_ROLE_NAMES = ['👑', 'Dev', 'The one regarded as King by MarvenRiz Hub (BOT)'];
+const ADMIN_ROLE_NAMES = ['👑', 'Dev', '[Use] MarvenRiz Hub (BOT)'];
 const SCRIPT_STYLE = 'text'; // 'text' = chữ thường dễ đọc | 'code' = khối code chữ xanh
 const SCRIPT_CHANNEL_ID = '1523237511575375963'; // kênh lấy script (hiện trong thông báo SCRIPT)
 const SELF_ROLE_ID = '1577232073796878406';   // role mọi thành viên được tự nhận: "@Bot add role <@&ID> me"
