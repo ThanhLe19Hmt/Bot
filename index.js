@@ -1896,4 +1896,4 @@ if (!discordToken) {
 client.login(discordToken).catch(e => {
   console.error('Discord login failed:', e.message);
   process.exit(1);
-});
+}); 
