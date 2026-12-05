@@ -6,7 +6,7 @@ const { timingSafeEqual } = require('crypto');
 const {
   Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   ComponentType, SlashCommandBuilder, ChannelType, REST, Routes, PermissionFlagsBits,
-  ModalBuilder, TextInputBuilder, TextInputStyle, Partials,
+  ModalBuilder, TextInputBuilder, TextInputStyle, Partials, StringSelectMenuBuilder,
 } = require('discord.js');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
@@ -37,7 +37,7 @@ const MENTION_WINDOW_MS = 60e3;
 const MENTION_TIMEOUT_MS = 30 * 60e3;
 const ROLE_AUTH_TTL_MS = 15 * 60e3;
 const ROLE_MODAL_TTL_MS = 5 * 60e3;
-const ADMIN_ROLE_NAMES = ['👑', 'Dev', '[Use] MarvenRiz Hub (BOT)'];
+const ADMIN_ROLE_NAMES = ['👑', 'Dev', '[👑] Use King Bot'];
 const SCRIPT_STYLE = 'text'; // 'text' = chữ thường dễ đọc | 'code' = khối code chữ xanh
 const SCRIPT_CHANNEL_ID = '1523237511575375963'; // kênh lấy script (hiện trong thông báo SCRIPT)
 const SELF_ROLE_ID = '1577232073796878406';   // role mọi thành viên được tự nhận: "@Bot add role <@&ID> me"
@@ -301,7 +301,7 @@ const sweepPolls = () => {
 };
 
 // Cú pháp: @Bot bau <câu hỏi> | <opt1> | <opt2> ... | <GIF URL> | #kênh | Time 3 day
-async function createPoll(message, body) {
+async function createPoll(message, body, tag = false) {
   const parts = body.split('|').map(s => s.trim()).filter(Boolean);
   const question = parts.shift() || '';
   let channelText = '', timeText = '', imageUrl = '';
@@ -340,7 +340,7 @@ async function createPoll(message, body) {
   polls[pollId] = poll;
   savePolls();
 
-  const sent = await safeSend(target, { embeds: [buildPollEmbed(poll)], components: [buildPollRow(pollId, poll)] }, 'POLL');
+  const sent = await safeSend(target, { ...(tag && { content: '@everyone' }), embeds: [buildPollEmbed(poll)], components: [buildPollRow(pollId, poll)], allowedMentions: { parse: tag ? ['everyone'] : [] } }, 'POLL');
   if (!sent) {
     delete polls[pollId];
     savePolls();
@@ -663,7 +663,7 @@ async function runModeration(message, act) {
     if (member && member.roles.highest.position >= me.roles.highest.position) { results.push(`❌ Role của ${label} cao hơn hoặc bằng bot.`); continue; }
     try {
       if (act.action === 'BAN') {
-        await guild.bans.create(id, { reason });
+        await guild.bans.create(id, { reason, deleteMessageSeconds: 7 * 86400 });
         results.push(`✅ Đã ban ${label}.`);
       } else if (!member) {
         results.push(`❌ Không tìm thấy ${label} trong server.`);
@@ -985,7 +985,7 @@ client.on('messageReactionAdd', async (reaction, user) => {
 });
 
 // Cú pháp: @Bot thongbaoSCRIPT lua | <nội dung, xuống dòng bằng \n hoặc Enter> | <GIF URL> | Map: Rock Fruit | #kênh
-async function createScriptNotice(message, body) {
+async function createScriptNotice(message, body, tag = false) {
   const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
   const syntax = '❌ Cú pháp: `@Bot thongbaoSCRIPT lua | + Nội dung | <GIF URL> | Map: Tên map | #kênh`';
   let lang = '', gif = '', map = '', channelText = '';
@@ -1007,9 +1007,9 @@ async function createScriptNotice(message, body) {
   const avatar = message.author.displayAvatarURL({ size: 256, extension: 'png' });
   const bodyText = SCRIPT_STYLE === 'code'
     ? `\`\`\`ansi\n\u001b[2;32m${content}\u001b[0m\n\`\`\``
-    : content.split('\n').map(l => `🟢 ${l.replace(/^[+-]\s*/, '').replace(/^Added\b/i, '**Added:**')}`).join('\n');
+    : content.split('\n').map(l => `🟢 ${l.replace(/^[+-]\s*/, '').replace(/^Added\b/i, '**Added**')}`).join('\n');
   const embed = new EmbedBuilder()
-    .setColor('#FF0000')
+    .setColor('#8CE99A')
     .setDescription(bodyText)
     .addFields({ name: '📥 Get the script in', value: `<#${SCRIPT_CHANNEL_ID}>`, inline: true })
     .setAuthor({ name: `📢 Announced by ${message.member?.displayName || message.author.username}`, iconURL: avatar })
@@ -1018,17 +1018,368 @@ async function createScriptNotice(message, body) {
   if (map) embed.addFields({ name: '🗺️ Map', value: map.slice(0, 1024), inline: true });
   if (gif) embed.setImage(gif);
 
-  const sent = await safeSend(channel, { content: '@everyone', embeds: [embed], allowedMentions: { parse: ['everyone'] } }, 'SCRIPT');
+  const sent = await safeSend(channel, { ...(tag && { content: '@everyone' }), embeds: [embed], allowedMentions: { parse: tag ? ['everyone'] : [] } }, 'SCRIPT');
   return reply(sent ? `✅ Đã gửi thông báo script đến ${channel}!` : '❌ Gửi thông báo thất bại!');
+}
+
+// ============================================================
+// KÊNH LỆNH (SetupKenhCMD) + HELP + XÁC NHẬN TAG @everyone
+// ============================================================
+const CMD_ROLE_NAME = '[👑] Use King Bot';
+const CMD_CHANNEL_NAME = '👑┃king-bot-cmd';
+const CMD_CATALOG = [
+  { name: 'bau', syntax: 'bau <câu hỏi> | <opt1> | <opt2> ... | <GIF URL> | #kênh | Time 3 day',
+    d: { vi: 'Tạo bình chọn: 2–5 lựa chọn, GIF, kênh, thời gian.', en: 'Create a poll: 2–5 options, GIF, channel, duration.', th: 'สร้างโพล: 2–5 ตัวเลือก, GIF, ช่อง, ระยะเวลา' } },
+  { name: 'thongbaoSCRIPT', syntax: 'thongbaoSCRIPT lua | + Added Auto Boss\\n+ Added Auto Fishing | <GIF URL> | Map: Rock Fruit | #kênh',
+    d: { vi: 'Thông báo cập nhật script (danh sách, GIF, Map, kênh). Dùng \\n để xuống dòng.', en: 'Post a script update (list, GIF, map, channel). Use \\n for new lines.', th: 'ประกาศอัปเดตสคริปต์ (รายการ, GIF, แมป, ช่อง) ใช้ \\n เพื่อขึ้นบรรทัดใหม่' } },
+  { name: 'addrole', syntax: 'addrole | 📢@Tên role | Nội dung | GIF_URL | #kênh',
+    d: { vi: 'Tạo bảng nút nhận role.', en: 'Create a role-claim button panel.', th: 'สร้างแผงปุ่มรับยศ' } },
+  { name: 'addicon', syntax: 'addicon ✅= @Role | GIF = https://... | #kênh',
+    d: { vi: 'Tạo bảng nhận role bằng emoji reaction.', en: 'Create an emoji-reaction role panel.', th: 'สร้างแผงรับยศด้วยการกดอีโมจิ' } },
+  { name: 'tag role', syntax: 'tag @Role 3 lần / lách: @user',
+    d: { vi: 'Giới hạn số lần tag một role (vượt mức sẽ bị tắt tiếng).', en: 'Limit how often a role may be tagged (over the limit = timeout).', th: 'จำกัดจำนวนครั้งที่แท็กยศ (เกินกำหนดจะโดนมิวต์)' } },
+  { name: 'tag all', syntax: 'tag mọi người 3 lần / lách: @user',
+    d: { vi: 'Giới hạn số lần tag @everyone/@here.', en: 'Limit how often @everyone/@here may be used.', th: 'จำกัดจำนวนครั้งที่ใช้ @everyone/@here' } },
+  { name: 'quản trị', menu: true, syntax: '',
+    d: { vi: 'Ban / Kick / Timeout / Unban / Untimeout — bấm nút để chọn, bot hỏi từng bước.', en: 'Ban / Kick / Timeout / Unban / Untimeout — press the button to choose; the bot guides you step by step.', th: 'แบน / เตะ / มิวต์ / ปลดแบน / ปลดมิวต์ — กดปุ่มเพื่อเลือก บอทจะถามทีละขั้น' } },
+  { name: 'reup video', info: true, syntax: '',
+    d: { vi: 'Dán link YouTube vào kênh này → bot hỏi gửi kênh nào rồi đăng (By @bạn + link), không tag ai.', en: 'Paste a YouTube link here → the bot asks which channel, then posts it (By @you + link) with no pings.', th: 'วางลิงก์ YouTube ในช่องนี้ → บอทถามว่าจะโพสต์ช่องไหน แล้วโพสต์ (By @คุณ + ลิงก์) โดยไม่แท็กใคร' } },
+];
+
+const CMD_GIF = 'https://static2.klipy.com/ii/c3a19a0b747a76e98651f2b9a3cca5ff/d6/b9/hOmVFcro.gif';
+const CMD_EMOJI = ['📊', '📜', '🎭', '😀', '🏷️', '📣', '🛡️', '🎬'];
+
+const HELP_TEXT = {
+  vi: {
+    title: '🤖 Mình làm được gì?',
+    intro: 'Tag mình rồi gõ lệnh (chỉ Admin/Owner). Lệnh nào đăng bài đều hỏi có tag @everyone không.',
+    features: [
+      ['📊 Bình chọn', 'Tạo bình chọn có nút bấm, GIF, hạn chót và tự tổng kết kết quả.'],
+      ['📜 Thông báo script', 'Đăng cập nhật script gọn đẹp kèm GIF, Map và kênh lấy script.'],
+      ['🎬 Reup video', 'Dán link YouTube vào kênh lệnh, chọn kênh và bot đăng lại (không tag ai).'],
+      ['🎭 Bảng nhận role', 'Tạo bảng nút hoặc emoji để thành viên tự nhận role.'],
+      ['🛡️ Quản trị', 'Ban, kick, timeout, unban — gõ lệnh hoặc nói tự nhiên, bot hiểu bằng AI.'],
+      ['🚫 Chống spam tag', 'Đặt giới hạn tag role/@everyone, vượt mức sẽ bị tắt tiếng.'],
+      ['📢 Thông báo (/thongbao)', 'AI viết thông báo, có nút dịch Việt/Anh/Thái.'],
+      ['🎮 Nối từ', 'Trò chơi nối từ có bảng xếp hạng ngay trong server.'],
+      ['💬 Chat với bot', 'Kênh riêng để trò chuyện với AI.'],
+      ['👋 Chào mừng & Boost', 'Tự gửi tin khi có người vào, rời server hoặc boost.'],
+    ],
+    total: n => `${n} chức năng`,
+  },
+  en: {
+    title: '🤖 What I can do',
+    intro: 'Tag me and type a command (Admin/Owner only). Commands that post will ask whether to tag @everyone.',
+    features: [
+      ['📊 Polls', 'Button-based polls with GIF, deadline and automatic results.'],
+      ['📜 Script updates', 'Clean script announcements with GIF, map and script channel.'],
+      ['🎬 Reup video', 'Paste a YouTube link in the command channel, pick a channel and the bot reposts it (no pings).'],
+      ['🎭 Role panels', 'Button or emoji panels so members can claim roles.'],
+      ['🛡️ Moderation', 'Ban, kick, timeout, unban — by command or plain language (AI).'],
+      ['🚫 Tag-spam guard', 'Limit role/@everyone tags; going over means a timeout.'],
+      ['📢 Announcements (/thongbao)', 'AI-written announcements with VI/EN/TH translate buttons.'],
+      ['🎮 Word chain', 'Word-chain game with a leaderboard.'],
+      ['💬 Chat with bot', 'A private channel to chat with the AI.'],
+      ['👋 Welcome & Boost', 'Auto messages when someone joins, leaves or boosts.'],
+    ],
+    total: n => `${n} features`,
+  },
+  th: {
+    title: '🤖 บอททำอะไรได้บ้าง',
+    intro: 'แท็กบอทแล้วพิมพ์คำสั่ง (เฉพาะแอดมิน/เจ้าของ) คำสั่งที่โพสต์จะถามว่าจะแท็ก @everyone หรือไม่',
+    features: [
+      ['📊 โพลโหวต', 'สร้างโพลพร้อมปุ่มกด GIF กำหนดเวลา และสรุปผลให้อัตโนมัติ'],
+      ['📜 ประกาศสคริปต์', 'โพสต์อัปเดตสคริปต์สวยงาม พร้อม GIF แมป และช่องรับสคริปต์'],
+      ['🎬 รีอัปวิดีโอ', 'วางลิงก์ YouTube ในช่องคำสั่ง เลือกช่อง แล้วบอทโพสต์ให้ (ไม่แท็กใคร)'],
+      ['🎭 แผงรับยศ', 'สร้างแผงปุ่มหรืออีโมจิให้สมาชิกรับยศเอง'],
+      ['🛡️ การดูแล', 'แบน เตะ มิวต์ ปลดแบน — พิมพ์คำสั่งหรือพูดธรรมดา บอทเข้าใจด้วย AI'],
+      ['🚫 กันสแปมแท็ก', 'จำกัดจำนวนครั้งที่แท็กยศ/@everyone เกินกำหนดจะโดนมิวต์'],
+      ['📢 ประกาศ (/thongbao)', 'AI เขียนประกาศให้ มีปุ่มแปลไทย/อังกฤษ/เวียดนาม'],
+      ['🎮 เกมต่อคำ', 'เกมต่อคำพร้อมตารางอันดับในเซิร์ฟเวอร์'],
+      ['💬 แชทกับบอท', 'ช่องส่วนตัวสำหรับคุยกับ AI'],
+      ['👋 ต้อนรับ & บูสต์', 'ส่งข้อความอัตโนมัติเมื่อมีคนเข้า ออก หรือบูสต์เซิร์ฟเวอร์'],
+    ],
+    total: n => `${n} ฟีเจอร์`,
+  },
+};
+
+const cmdTemplate = n => `@${BOT_NAME} ${CMD_CATALOG[n - 1].syntax}`;
+
+// Gõ Help: liệt kê bot làm được gì (3 ngôn ngữ)
+function buildHelpEmbed(lang) {
+  const t = HELP_TEXT[lang] || HELP_TEXT.vi;
+  return new EmbedBuilder()
+    .setColor('#8CE99A')
+    .setTitle(t.title)
+    .setDescription(t.intro)
+    .addFields(t.features.map(([name, value]) => ({ name, value })))
+    .setImage(CMD_GIF)
+    .setFooter({ text: t.total(t.features.length) })
+    .setTimestamp();
+}
+
+// Bảng trong kênh lệnh: mỗi lệnh gồm tác dụng + mẫu lệnh để copy
+function buildCmdPanelEmbed() {
+  return new EmbedBuilder()
+    .setColor('#8CE99A')
+    .setTitle('📖 BẢNG LỆNH')
+    .setDescription(`Bấm nút số bên dưới để nhận mẫu lệnh cần copy — **chỉ bạn thấy**.`)
+    .addFields(CMD_CATALOG.map((c, i) => ({
+      name: `${i + 1} ┃ ${CMD_EMOJI[i]} ${c.name}`,
+      value: (c.menu || c.info) ? c.d.vi : `${c.d.vi}\n\`\`\`${cmdTemplate(i + 1)}\`\`\``,
+    })))
+    .setImage(CMD_GIF)
+    .setFooter({ text: `${CMD_CATALOG.length} lệnh` })
+    .setTimestamp();
+}
+
+function cmdPanelRows() {
+  const rows = [];
+  for (let k = 0; k < CMD_CATALOG.length; k += 5) {
+    rows.push(new ActionRowBuilder().addComponents(CMD_CATALOG.slice(k, k + 5).map((_, j) =>
+      new ButtonBuilder().setCustomId(`cmdshow:${k + j + 1}`).setLabel(String(k + j + 1)).setEmoji(CMD_EMOJI[k + j]).setStyle(ButtonStyle.Secondary))));
+  }
+  return rows;
+}
+
+async function purgeChannel(channel) {
+  for (let k = 0; k < 50; k++) {
+    const msgs = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (!msgs?.size) break;
+    const bulk = await channel.bulkDelete(msgs, true).catch(() => null);
+    for (const m of msgs.filter(m => !bulk?.has(m.id)).values()) await m.delete().catch(() => {});
+    if (msgs.size < 100) break;
+  }
+}
+
+function helpRow(active = 'vi') {
+  const btn = (lang, label) => new ButtonBuilder().setCustomId(`help:${lang}`).setLabel(label)
+    .setStyle(lang === active ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  return new ActionRowBuilder().addComponents(btn('vi', 'Tiếng Việt'), btn('en', 'English'), btn('th', 'ภาษาไทย'));
+}
+
+async function handleCmdButton(i) {
+  if (i.customId.startsWith('help:')) {
+    const lang = i.customId.split(':')[1];
+    return i.update({ embeds: [buildHelpEmbed(lang)], components: [helpRow(lang)] });
+  }
+  if (!canUseAdmin(i.member, i.guild)) return i.reply(eph('❌ Admin only.'));
+  const n = Number(i.customId.split(':')[1]);
+  const c = CMD_CATALOG[n - 1];
+  if (!c) return i.reply(eph('❌ Unknown command.'));
+  if (c.menu) {
+    return i.reply({
+      content: '🛡️ Chọn thao tác / Choose an action:', flags: EPH,
+      components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+        .setCustomId('modsel').setPlaceholder('Ban · Kick · Timeout · Unban · Untimeout').addOptions(MOD_OPTIONS))],
+    });
+  }
+  if (c.info) return i.reply({ content: `**#${n} — ${c.name}**\n${c.d.vi}`, flags: EPH });
+  const cmd = cmdTemplate(n);
+  await i.reply({ content: `**#${n} — ${c.name}**\n\`\`\`lua\n${cmd}\n\`\`\`\n\`\`${cmd}\`\``, flags: EPH });
+}
+
+// ============================================================
+// QUẢN TRỊ QUA KÊNH LỆNH: Ban / Kick / Timeout / Unban / Untimeout
+// ============================================================
+// Gửi tin dưới dạng trả lời bảng lệnh → luôn hiện avatar + tên bot, không dính liền với bảng
+const cmdSend = (channel, payload) => channel.send({
+  ...payload,
+  ...(setup.cmdPanelId && { reply: { messageReference: setup.cmdPanelId, failIfNotExists: false } }),
+  allowedMentions: { parse: [], repliedUser: false },
+});
+
+const MOD_FLOW = {
+  ban: { label: 'Ban', perm: 'BanMembers' },
+  kick: { label: 'Kick', perm: 'KickMembers' },
+  timeout: { label: 'Timeout', perm: 'ModerateMembers' },
+  unban: { label: 'Unban', perm: 'BanMembers' },
+  untimeout: { label: 'Untimeout', perm: 'ModerateMembers' },
+};
+const MOD_OPTIONS = Object.entries(MOD_FLOW).map(([value, v]) => ({ label: v.label, value }));
+const modTargetId = c => c.match(/^<@!?(\d{15,25})>$/)?.[1] || c.match(/^(\d{15,25})$/)?.[1] || null;
+const isModCancel = c => /^(?:huy|cancel)$/i.test(c.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
+const REASON_YES = /^(?:yes|y|có|co)\s*:\s*\S/i;
+const REASON_NO = /^(?:no|n|không|khong|ko)$/i;
+
+// Gửi câu hỏi (tuỳ chọn) và đợi 1 phút. Tin trả lời bị xóa; câu hỏi xóa 5 giây sau khi có trả lời.
+async function modAsk(channel, userId, text, accept) {
+  const q = text ? await cmdSend(channel, { content: `🛡️ ${text}` }).catch(() => null) : null;
+  const got = await channel.awaitMessages({
+    filter: m => m.author.id === userId && (isModCancel(m.content) || accept(m.content.trim())), max: 1, time: 60e3,
+  }).catch(() => null);
+  const ans = got?.first();
+  if (ans) ans.delete().catch(() => {});
+  if (q) setTimeout(() => q.delete().catch(() => {}), ans ? 1e3 : 0);
+  return ans ? ans.content.trim() : null;
+}
+
+async function execModAction(guild, key, id, ms, reason, actorId) {
+  const me = guild.members.me;
+  const { label, perm } = MOD_FLOW[key];
+  if (!me.permissions.has(PermissionFlagsBits[perm])) return `❌ Bot is missing the **${perm}** permission.`;
+  if (id === client.user.id || id === actorId) return '⚠️ Can’t apply this to the bot or yourself.';
+  if (id === guild.ownerId) return '❌ Can’t act on the server owner.';
+  const member = await guild.members.fetch(id).catch(() => null);
+  if (member && member.roles.highest.position >= me.roles.highest.position) return `❌ <@${id}>’s role is higher than or equal to the bot’s.`;
+  try {
+    if (key === 'ban') await guild.bans.create(id, { reason, deleteMessageSeconds: 7 * 86400 });
+    else if (key === 'unban') await guild.bans.remove(id, reason);
+    else if (!member) return `❌ <@${id}> was not found in the server.`;
+    else if (key === 'kick') await member.kick(reason);
+    else if (key === 'untimeout') await member.timeout(null, reason);
+    else {
+      if (member.permissions.has(PermissionFlagsBits.Administrator)) return '❌ Can’t timeout an Admin.';
+      await member.timeout(Math.min(ms, MAX_TIMEOUT_MS), reason);
+    }
+  } catch (e) {
+    console.error(`❌ Lỗi ${key}:`, e.message);
+    return `❌ ${label} failed for <@${id}>: ${e.message}`;
+  }
+  return `✅ Đã ${label} <@${id}>${key === 'timeout' ? ` ${formatDuration(Math.min(ms, MAX_TIMEOUT_MS))}` : ''}.`;
+}
+
+async function handleModSelect(i) {
+  if (i.customId !== 'modsel') return;
+  if (!canUseAdmin(i.member, i.guild)) return i.reply(eph('❌ Admin only.'));
+  const key = i.values[0];
+  const flow = MOD_FLOW[key];
+  if (!flow) return i.update({ content: '❌ Unknown action.', components: [] });
+  const { channel, guild, user } = i;
+  const name = i.member?.displayName || user.username;
+  const say = (text, delay = 3e3) => cmdSend(channel, { content: `🛡️ ${text}` })
+    .then(m => setTimeout(() => m.delete().catch(() => {}), delay)).catch(() => {});
+
+  const halted = v => {
+    if (!v) { say('⌛ Hết thời gian — đã huỷ. / Timed out, cancelled.'); return true; }
+    if (isModCancel(v)) { say('🚫 Đã huỷ lệnh. / Cancelled.'); return true; }
+    return false;
+  };
+
+  await i.update({ content: `✅ OK — **${flow.label}**. Send @member (or ID) in the channel within 1 minute. Type \`Huy\` to cancel.`, components: [] });
+
+  const target = await modAsk(channel, user.id, null, c => !!modTargetId(c));
+  i.deleteReply().catch(() => {});
+  if (halted(target)) return;
+  const id = modTargetId(target);
+
+  let ms = 0;
+  if (key === 'timeout') {
+    const t = await modAsk(channel, user.id, `Đã xác định được <@${id}> — muốn timeout bao lâu? (vd: \`5 day\`, \`5h\`, \`5 phút\`; \`Huy\` = huỷ)`, c => parseDuration(c) > 0);
+    if (halted(t)) return;
+    ms = parseDuration(t);
+  }
+
+  const r = await modAsk(channel, user.id,
+    `${key === 'timeout' ? 'Đã nhận được lệnh' : '✔️'} — có ghi lý do không? Trả lời \`Yes: lý do\` hoặc \`No\` (\`Huy\` = huỷ).`,
+    c => REASON_YES.test(c) || REASON_NO.test(c));
+  if (halted(r)) return;
+  const reason = REASON_YES.test(r)
+    ? `${flow.label} by ${name}: ${r.replace(/^[^:]+:\s*/, '')}`
+    : key === 'timeout' ? `Lệnh Quản Trị từ ${name}.` : undefined;
+
+  return say(await execModAction(guild, key, id, ms, reason, user.id));
+}
+
+// ============================================================
+// REUP VIDEO: dán link YouTube vào kênh lệnh → chọn kênh → đăng "By @bạn + link" (không tag ai)
+// ============================================================
+const YT_RE = /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?\S*v=|shorts\/|live\/|embed\/)|youtu\.be\/)[\w-]{6,}\S*/i;
+
+async function reupVideo(message, url) {
+  const { channel, guild, author } = message;
+  const say = (text, delay = 3e3) => cmdSend(channel, { content: `🎬 ${text}` })
+    .then(m => setTimeout(() => m.delete().catch(() => {}), delay)).catch(() => {});
+  await message.delete().catch(() => {});
+
+  let target = null;
+  for (let k = 0; k < 3 && !target; k++) {
+    const ans = await modAsk(channel, author.id, '**Gửi vào kênh nào?** Gõ #kênh (hoặc `Huy` để huỷ) — 1 phút.', c => c.length > 0);
+    if (!ans) return say('⌛ Hết thời gian — đã huỷ. / Timed out, cancelled.');
+    if (isModCancel(ans)) return say('🚫 Đã huỷ lệnh. / Cancelled.');
+    target = await resolveChannel(guild, ans);
+    if (!target) say(`❌ Không tìm thấy kênh **${ans.slice(0, 40)}** — thử lại / try again.`);
+  }
+  if (!target) return say('❌ Không chọn được kênh — đã huỷ.');
+
+  const sent = await safeSend(target, { content: `By <@${author.id}>\n${url}`, allowedMentions: { parse: [] } }, 'REUP');
+  return say(sent ? `✅ Đã đăng vào ${target}.` : '❌ Đăng thất bại! / Failed to post.');
+}
+
+// @Bot SetupKenhCMD → kênh riêng chỉ Owner + role CMD_ROLE_NAME (+ bot) thấy
+async function setupCmdChannel(message) {
+  const guild = message.guild;
+  const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  try {
+    let role = guild.roles.cache.find(r => r.name === CMD_ROLE_NAME) || guild.roles.cache.find(r => /use king bot/i.test(r.name));
+    if (!role) role = await guild.roles.create({ name: CMD_ROLE_NAME, reason: 'SetupKenhCMD' });
+
+    const P = PermissionFlagsBits;
+    const allow = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.ManageMessages, P.EmbedLinks, P.AttachFiles, P.UseExternalEmojis, P.AddReactions, P.MentionEveryone];
+    const overwrites = [
+      { id: guild.roles.everyone.id, type: 0, deny: [P.ViewChannel] },
+      { id: role.id, type: 0, allow },
+      { id: guild.ownerId, type: 1, allow },
+      { id: client.user.id, type: 1, allow },
+    ];
+
+    let channel = setup.cmdChannelId && guild.channels.cache.get(setup.cmdChannelId);
+    const existed = !!channel;
+    if (channel) await channel.permissionOverwrites.set(overwrites, 'SetupKenhCMD');
+    else channel = await guild.channels.create({
+      name: CMD_CHANNEL_NAME, type: ChannelType.GuildText, permissionOverwrites: overwrites,
+      topic: 'Private command center — Owner + [👑] Use King Bot only', reason: 'SetupKenhCMD',
+    });
+    setup.cmdChannelId = channel.id;
+    saveSetup();
+
+    await purgeChannel(channel);
+    const panel = await channel.send({ embeds: [buildCmdPanelEmbed()], components: cmdPanelRows(), allowedMentions: { parse: [] } }).catch(() => null);
+    setup.cmdPanelId = panel?.id;
+    saveSetup();
+    return reply(`✅ Command channel ${existed ? 'updated' : 'created'}: ${channel} — visible only to the server owner and **${role.name}**.`);
+  } catch (e) {
+    console.error('Lỗi SetupKenhCMD:', e.message);
+    return reply(`❌ Could not set up the command channel: \`${e.message}\` (the bot needs Manage Channels + Manage Roles).`);
+  }
+}
+
+// Hỏi "Tag @everyone?" trước khi chạy lệnh đăng bài. Yes → tag + xóa tin nhắn lệnh. No → không tag.
+const YES_RE = /^(?:y|yes|ok|có|co)$/i;
+const NO_RE = /^(?:n|no|không|khong|ko)$/i;
+async function runWithTagConfirm(message, run) {
+  const q = await message.reply({
+    content: '📢 **Tag @everyone? / Có tag mọi người không?**\nReply `Yes` or `No` (60s).',
+    allowedMentions: { parse: [], repliedUser: false },
+  }).catch(() => null);
+  if (!q) return true;
+  const got = await message.channel.awaitMessages({
+    filter: m => m.author.id === message.author.id && (YES_RE.test(m.content.trim()) || NO_RE.test(m.content.trim())),
+    max: 1, time: 60e3,
+  }).catch(() => null);
+  const ans = got?.first();
+  await q.delete().catch(() => {});
+  if (!ans) {
+    await message.reply({ content: '⌛ No answer — command cancelled.', allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+    return true;
+  }
+  const yes = YES_RE.test(ans.content.trim());
+  await ans.delete().catch(() => {});
+  await run(yes);
+  if (yes) await message.delete().catch(() => {});
+  return true;
 }
 
 // Điều phối lệnh khi admin tag bot. Trả về true nếu đã xử lý.
 async function handleAdminCommand(message, text, allowAI) {
   const scriptNotice = text.match(/^thongbaoSCRIPT\b\s*([\s\S]*)$/i);
-  if (scriptNotice) { await createScriptNotice(message, scriptNotice[1]); return true; }
+  if (/^help$/i.test(text)) { await message.channel.send({ embeds: [buildHelpEmbed('vi')], components: [helpRow('vi')] }).catch(() => {}); return true; }
+  if (/^setup\s*k[eê]nh\s*cmd$/i.test(text)) { await setupCmdChannel(message); return true; }
+
+  if (scriptNotice) return await runWithTagConfirm(message, tag => createScriptNotice(message, scriptNotice[1], tag));
 
   const poll = text.match(/^(?:bau|bầu|vote|poll)\s+([\s\S]+)$/i);
-  if (poll) { await createPoll(message, poll[1]); return true; }
+  if (poll) return await runWithTagConfirm(message, tag => createPoll(message, poll[1], tag));
 
   if (/^addicon\b/i.test(text)) { await createIconPanel(message, text); return true; }
 
@@ -1357,8 +1708,10 @@ client.on('interactionCreate', async i => {
     if (i.isButton()) {
       if (i.customId.startsWith('addrole:')) return await handleRoleButton(i);
       if (i.customId.startsWith('poll:')) return await handlePollVote(i);
+      if (i.customId.startsWith('help:') || i.customId.startsWith('cmdshow:')) return await handleCmdButton(i);
       return;
     }
+    if (i.isStringSelectMenu()) return await handleModSelect(i);
     if (i.isAutocomplete()) return await handleAutocomplete(i);
     if (i.isModalSubmit()) return await handleModal(i);
     if (!i.isChatInputCommand()) return;
@@ -1456,12 +1809,31 @@ async function handleChatChannel(message) {
 }
 
 client.on('messageCreate', async message => {
+  // Kênh lệnh: tin nhắn của bot tự xóa (trừ bảng lệnh), tin nhắn người dùng xóa sau khi xử lý xong
+  const inCmdChannel = !!message.guild && !!setup.cmdChannelId && message.channelId === setup.cmdChannelId;
+  if (inCmdChannel && message.author.bot) {
+    if (message.author.id === client.user.id && message.embeds[0]?.title !== '📖 BẢNG LỆNH') {
+      setTimeout(() => message.delete().catch(() => {}), message.components.length || (message.content.includes('**#') || /^(?:🛡️|🎬)/.test(message.content)) ? 5 * 60e3 : 5e3);
+    }
+    return;
+  }
   try {
     if (message.author.bot || !message.guild) return;
     const mentioned = botMention().test(message.content);
     const text = message.content.replace(botMention(), '').trim().normalize('NFC');
     const inWordChain = isWordChainChannel(message.channelId);
     const inChat = message.channelId === setup.chatChannelId;
+
+    // Kênh lệnh riêng: gõ số → mẫu lệnh, gõ help → hướng dẫn (không cần tag bot)
+    if (setup.cmdChannelId && message.channelId === setup.cmdChannelId && canUseAdmin(message.member, message.guild)) {
+      const t = message.content.trim();
+      const yt = t.match(YT_RE);
+      if (yt) return void await reupVideo(message, yt[0]);
+      if (/^help$/i.test(t)) {
+        await message.delete().catch(() => {});
+        return void await message.channel.send({ embeds: [buildHelpEmbed('vi')], components: [helpRow('vi')] }).catch(() => {});
+      }
+    }
 
     // Thành viên thường: chỉ được tự nhận role cho phép
     const selfRole = mentioned && text.match(SELF_ROLE_RE);
@@ -1477,6 +1849,7 @@ client.on('messageCreate', async message => {
     if (inWordChain) return await handleWordChain(message);
     if (inChat) return await handleChatChannel(message);
   } catch (e) { console.error('⚠️ Lỗi messageCreate:', e.message); }
+  finally { if (inCmdChannel) message.delete().catch(() => {}); }
 });
 
 // ============================================================
