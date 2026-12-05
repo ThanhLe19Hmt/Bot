@@ -1852,14 +1852,16 @@ client.on('messageCreate', async message => {
   finally { if (inCmdChannel) message.delete().catch(() => {}); }
 });
 
-client.on('shardReady', shardId => console.log(`[Discord] shard ${shardId} READY`));
-client.on('shardError', (error, shardId) =>
-  console.error(`[Discord] shard ${shardId} error:`, error.message)
+client.on('shardReady', id => console.log(`[Discord] Shard ${id} đã READY`));
+client.on('shardError', (error, id) =>
+  console.error(`[Discord] Shard ${id} lỗi:`, error.message)
 );
-client.on('shardDisconnect', (event, shardId) =>
-  console.error(`[Discord] shard ${shardId} disconnected:`, event.code, event.reason)
+client.on('shardDisconnect', (event, id) =>
+  console.error(`[Discord] Shard ${id} ngắt kết nối:`, event.code, event.reason)
 );
-client.on('debug', message => console.log('[Discord debug]', message));
+client.on('error', error =>
+  console.error('[Discord] Client error:', error.message)
+);
 
 // ============================================================
 // KHI BOT ONLINE
