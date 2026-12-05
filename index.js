@@ -1852,12 +1852,12 @@ client.on('messageCreate', async message => {
   finally { if (inCmdChannel) message.delete().catch(() => {}); }
 });
 
-client.on('shardReady', id => console.log(`[Discord] Shard ${id} đã READY`));
+client.on('shardReady', id => console.log(`[Discord] Shard ${id} READY`));
 client.on('shardError', (error, id) =>
-  console.error(`[Discord] Shard ${id} lỗi:`, error.message)
+  console.error(`[Discord] Shard ${id} error:`, error.message)
 );
 client.on('shardDisconnect', (event, id) =>
-  console.error(`[Discord] Shard ${id} ngắt kết nối:`, event.code, event.reason)
+  console.error(`[Discord] Shard ${id} disconnected:`, event.code, event.reason)
 );
 client.on('error', error =>
   console.error('[Discord] Client error:', error.message)
