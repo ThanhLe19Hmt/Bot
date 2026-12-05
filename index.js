@@ -1852,6 +1852,15 @@ client.on('messageCreate', async message => {
   finally { if (inCmdChannel) message.delete().catch(() => {}); }
 });
 
+client.on('shardReady', shardId => console.log(`[Discord] shard ${shardId} READY`));
+client.on('shardError', (error, shardId) =>
+  console.error(`[Discord] shard ${shardId} error:`, error.message)
+);
+client.on('shardDisconnect', (event, shardId) =>
+  console.error(`[Discord] shard ${shardId} disconnected:`, event.code, event.reason)
+);
+client.on('debug', message => console.log('[Discord debug]', message));
+
 // ============================================================
 // KHI BOT ONLINE
 // ============================================================
@@ -1889,11 +1898,17 @@ client.on('guildCreate', async guild => {
 });
 
 const discordToken = process.env.DISCORD_TOKEN?.trim();
+
+console.log('[Startup] Có DISCORD_TOKEN:', Boolean(discordToken));
+
 if (!discordToken) {
-  console.error('DISCORD_TOKEN is missing. Add it in Render → Environment.');
+  console.error('DISCORD_TOKEN bị thiếu. Hãy thêm trong Render → Environment.');
   process.exit(1);
 }
-client.login(discordToken).catch(e => {
-  console.error('Discord login failed:', e.message);
-  process.exit(1);
-}); 
+
+client.login(discordToken)
+  .then(() => console.log('[Discord] Lệnh login đã hoàn tất; đang chờ sự kiện READY.'))
+  .catch(error => {
+    console.error('[Discord] Đăng nhập thất bại:', error.message);
+    process.exit(1);
+  });
