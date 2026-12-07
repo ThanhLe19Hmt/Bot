@@ -29,6 +29,7 @@ const MAX_TIMEOUT_MS = 28 * 864e5;
 const TARGET_CHANNEL_NAME = '📢┃𝐍𝐨𝐭𝐢𝐟𝐢𝐜𝐚𝐭𝐢𝐨𝐧';
 const WELCOME_CHANNEL_NAME = '👋┃𝐖𝐞𝐥𝐜𝐨𝐦𝐞-𝐆𝐨𝐨𝐝𝐛𝐲𝐞';
 const BOOST_CHANNEL_NAME = 'boost';
+const BOOST_PING_ROLE_ID = '1575159743838822561'; // role được tag ngay khi có người tăng cường máy chủ
 const DEFAULT_POLL_CHANNEL_ID = '1577205068157943958';
 const MENTION_EVERYONE = true;
 const WORD_CHAIN_TIMEOUT = 30000;
@@ -261,6 +262,7 @@ function buildPollEmbed(poll) {
   return embed;
 }
 
+const buildPollRows = (pollId, poll, disabled = false) => [buildPollRow(pollId, poll, disabled)];
 function buildPollRow(pollId, poll, disabled = false) {
   const counts = tally(poll);
   const emojis = poll.emojis || DEFAULT_EMOJIS;
@@ -292,7 +294,7 @@ async function closePoll(pollId) {
   try {
     const channel = await client.channels.fetch(poll.channelId);
     const msg = await channel.messages.fetch(poll.messageId);
-    await msg.edit({ embeds: [buildPollEmbed(poll)], components: [buildPollRow(pollId, poll, true)] });
+    await msg.edit({ embeds: [buildPollEmbed(poll)], components: buildPollRows(pollId, poll, true) });
   } catch (e) { console.error('Lỗi đóng poll:', e.message); }
 }
 
@@ -340,7 +342,7 @@ async function createPoll(message, body, tag = false) {
   polls[pollId] = poll;
   savePolls();
 
-  const sent = await safeSend(target, { ...(tag && { content: '@everyone' }), embeds: [buildPollEmbed(poll)], components: [buildPollRow(pollId, poll)], allowedMentions: { parse: tag ? ['everyone'] : [] } }, 'POLL');
+  const sent = await safeSend(target, { ...(tag && { content: '@everyone' }), embeds: [buildPollEmbed(poll)], components: buildPollRows(pollId, poll), allowedMentions: { parse: tag ? ['everyone'] : [] } }, 'POLL');
   if (!sent) {
     delete polls[pollId];
     savePolls();
@@ -1044,10 +1046,16 @@ const CMD_CATALOG = [
     d: { vi: 'Ban / Kick / Timeout / Unban / Untimeout — bấm nút để chọn, bot hỏi từng bước.', en: 'Ban / Kick / Timeout / Unban / Untimeout — press the button to choose; the bot guides you step by step.', th: 'แบน / เตะ / มิวต์ / ปลดแบน / ปลดมิวต์ — กดปุ่มเพื่อเลือก บอทจะถามทีละขั้น' } },
   { name: 'reup video', info: true, syntax: '',
     d: { vi: 'Dán link YouTube vào kênh này → bot hỏi gửi kênh nào rồi đăng (By @bạn + link), không tag ai.', en: 'Paste a YouTube link here → the bot asks which channel, then posts it (By @you + link) with no pings.', th: 'วางลิงก์ YouTube ในช่องนี้ → บอทถามว่าจะโพสต์ช่องไหน แล้วโพสต์ (By @คุณ + ลิงก์) โดยไม่แท็กใคร' } },
+  { name: 'mapboard', syntax: 'mapboard #kênh',
+    d: { vi: 'Tạo bảng "Script Map Support" — 1 tin nhắn duy nhất, bot tự sửa.', en: 'Create the "Script Map Support" board — one message the bot edits for you.', th: 'สร้างบอร์ด "Script Map Support" — ข้อความเดียวที่บอทแก้ไขให้เอง' } },
+  { name: 'map', syntax: 'map Rock Fruit ok | Sea 1 ok | Sea 2 soon',
+    d: { vi: 'Thêm/sửa 1 map trên bảng (ok ✅ · beta ❕ · soon ❔). Xóa: `map xoa Tên`.', en: 'Add/update a map on the board (ok ✅ · beta ❕ · soon ❔). Remove: `map xoa Name`.', th: 'เพิ่ม/แก้ไขแมปบนบอร์ด (ok ✅ · beta ❕ · soon ❔) ลบ: `map xoa ชื่อ`' } },
+  { name: 'mapemoji', syntax: 'mapemoji ok <a:tên:id>',
+    d: { vi: 'Đổi emoji của bảng map (ok / beta / soon / title) — hỗ trợ emoji động Nitro. Đặt lại: `mapemoji reset`.', en: 'Change the map board emojis (ok / beta / soon / title) — animated Nitro emojis supported. Reset: `mapemoji reset`.', th: 'เปลี่ยนอีโมจิของบอร์ดแมป (ok / beta / soon / title) รองรับอีโมจิเคลื่อนไหว Nitro รีเซ็ต: `mapemoji reset`' } },
 ];
 
 const CMD_GIF = 'https://static2.klipy.com/ii/c3a19a0b747a76e98651f2b9a3cca5ff/d6/b9/hOmVFcro.gif';
-const CMD_EMOJI = ['📊', '📜', '🎭', '😀', '🏷️', '📣', '🛡️', '🎬'];
+const CMD_EMOJI = ['📊', '📜', '🎭', '😀', '🏷️', '📣', '🛡️', '🎬', '🗺️', '📍', '🎨'];
 
 const HELP_TEXT = {
   vi: {
@@ -1057,6 +1065,7 @@ const HELP_TEXT = {
       ['📊 Bình chọn', 'Tạo bình chọn có nút bấm, GIF, hạn chót và tự tổng kết kết quả.'],
       ['📜 Thông báo script', 'Đăng cập nhật script gọn đẹp kèm GIF, Map và kênh lấy script.'],
       ['🎬 Reup video', 'Dán link YouTube vào kênh lệnh, chọn kênh và bot đăng lại (không tag ai).'],
+      ['🗺️ Bảng map', 'Gõ ngắn (map Tên ok | Sea 1 ok) — bot tự dựng và tự sửa bảng Script Map Support.'],
       ['🎭 Bảng nhận role', 'Tạo bảng nút hoặc emoji để thành viên tự nhận role.'],
       ['🛡️ Quản trị', 'Ban, kick, timeout, unban — gõ lệnh hoặc nói tự nhiên, bot hiểu bằng AI.'],
       ['🚫 Chống spam tag', 'Đặt giới hạn tag role/@everyone, vượt mức sẽ bị tắt tiếng.'],
@@ -1074,6 +1083,7 @@ const HELP_TEXT = {
       ['📊 Polls', 'Button-based polls with GIF, deadline and automatic results.'],
       ['📜 Script updates', 'Clean script announcements with GIF, map and script channel.'],
       ['🎬 Reup video', 'Paste a YouTube link in the command channel, pick a channel and the bot reposts it (no pings).'],
+      ['🗺️ Map board', 'Short commands (map Name ok | Sea 1 ok) — the bot builds and edits the Script Map Support board.'],
       ['🎭 Role panels', 'Button or emoji panels so members can claim roles.'],
       ['🛡️ Moderation', 'Ban, kick, timeout, unban — by command or plain language (AI).'],
       ['🚫 Tag-spam guard', 'Limit role/@everyone tags; going over means a timeout.'],
@@ -1091,6 +1101,7 @@ const HELP_TEXT = {
       ['📊 โพลโหวต', 'สร้างโพลพร้อมปุ่มกด GIF กำหนดเวลา และสรุปผลให้อัตโนมัติ'],
       ['📜 ประกาศสคริปต์', 'โพสต์อัปเดตสคริปต์สวยงาม พร้อม GIF แมป และช่องรับสคริปต์'],
       ['🎬 รีอัปวิดีโอ', 'วางลิงก์ YouTube ในช่องคำสั่ง เลือกช่อง แล้วบอทโพสต์ให้ (ไม่แท็กใคร)'],
+      ['🗺️ บอร์ดแมป', 'พิมพ์สั้นๆ (map ชื่อ ok | Sea 1 ok) บอทสร้างและแก้ไขบอร์ด Script Map Support ให้'],
       ['🎭 แผงรับยศ', 'สร้างแผงปุ่มหรืออีโมจิให้สมาชิกรับยศเอง'],
       ['🛡️ การดูแล', 'แบน เตะ มิวต์ ปลดแบน — พิมพ์คำสั่งหรือพูดธรรมดา บอทเข้าใจด้วย AI'],
       ['🚫 กันสแปมแท็ก', 'จำกัดจำนวนครั้งที่แท็กยศ/@everyone เกินกำหนดจะโดนมิวต์'],
@@ -1370,8 +1381,151 @@ async function runWithTagConfirm(message, run) {
   return true;
 }
 
+// ============================================================
+// BẢNG MAP SUPPORT: gõ ngắn, bot tự dựng và tự sửa 1 tin nhắn duy nhất
+//   mapboard #kênh                           → tạo bảng
+//   map Rock Fruit ok | Sea 1 ok | Sea 2 soon → thêm/sửa map (ok = ✅ · beta = ❕ · soon = ❔)
+//   map xoa Rock Fruit                       → xóa map
+// ============================================================
+const MAP_STATUS = { ok: '✅', beta: '❕', soon: '❔' };
+const MAP_TOKENS = [
+  [/^(?:ok|working|work|1|✅|✔️?)$/i, 'ok'],
+  [/^(?:beta|!|❕|❗|⚠️?)$/i, 'beta'],
+  [/^(?:soon|coming|\?|❔|❓|⏳)$/i, 'soon'],
+];
+const mapStatusOf = tok => MAP_TOKENS.find(([re]) => re.test(tok))?.[1] || null;
+
+function parseMapSegment(seg) {
+  const parts = seg.trim().split(/\s+/);
+  const st = parts.length > 1 ? mapStatusOf(parts[parts.length - 1]) : null;
+  return st ? { name: parts.slice(0, -1).join(' '), st } : { name: parts.join(' '), st: null };
+}
+
+function parseMapSpec(spec) {
+  const [first, ...rest] = spec.split('|').map(x => x.trim()).filter(Boolean);
+  if (!first) return null;
+  const main = parseMapSegment(first);
+  const subs = rest.map(parseMapSegment);
+  if (!main.name || subs.some(x => !x.name || !x.st)) return null;
+  return { name: main.name, main: main.st, subs };
+}
+
+const MAP_GIF = 'https://static2.klipy.com/ii/4493325008d34b7bf8cd6813cd5c1619/69/52/lyDViBvS0kOHPwDJc4.gif';
+const MAP_DEFAULT_EMOJI = { ok: '<a:Capture:1579117190492459038>', beta: '<a:Capture:1579118503431245944>', soon: '<:timeisticking:1579120921661284493>', title: '✨' };
+const MAP_LABEL = { ok: 'Working', beta: 'Beta', soon: 'Coming Soon' };
+const mapEmoji = k => setup.mapBoard?.emojis?.[k] || MAP_DEFAULT_EMOJI[k];
+
+function renderMapBoard(guild) {
+  const maps = setup.mapBoard?.maps || [];
+  const E = mapEmoji;
+  const count = { ok: 0, beta: 0, soon: 0 };
+  for (const m of maps) for (const st of [m.main, ...m.subs.map(x => x.st)]) if (st) count[st]++;
+
+  const SEP = '  ┃  ';
+  const blocks = maps.slice(0, 25).map(m => {
+    const parts = [m.main ? `${E(m.main)} **${MAP_LABEL[m.main]}**` : null, ...m.subs.map(x => `${x.name} ${E(x.st)}`)].filter(Boolean);
+    return `### ➜ ${m.name}\n> ${parts.join(SEP) || '—'}`;
+  });
+
+  return new EmbedBuilder()
+    .setColor('#8B5CF6')
+    .setAuthor({ name: guild.name, iconURL: guild.iconURL() || undefined })
+    .setTitle(`${E('title')}  SCRIPT MAP SUPPORT INFO  ${E('title')}`)
+    .setDescription([
+      `${E('ok')} **Working**${SEP}${E('beta')} **Beta**${SEP}${E('soon')} **Coming Soon**`,
+      '━━━━━━━━━━━━━━━━━━━━━━━━━━',
+      ...(blocks.length ? blocks : ['*No maps yet*']),
+      '━━━━━━━━━━━━━━━━━━━━━━━━━━',
+      `-# ${E('ok')} ${count.ok} ready  ·  ${E('beta')} ${count.beta} testing  ·  ${E('soon')} ${count.soon} upcoming`,
+    ].join('\n').slice(0, 4000))
+    .setImage(MAP_GIF)
+    .setFooter({ text: 'Last updated', iconURL: guild.iconURL() || undefined })
+    .setTimestamp();
+}
+
+const MAP_EMOJI_RE = /^(?:<a?:\w{2,32}:\d{15,25}>|\p{Extended_Pictographic}[\u{FE0F}\u{200D}\p{Extended_Pictographic}]*)$/u;
+// mapemoji ok|beta|soon|title <emoji thường hoặc emoji động>  |  mapemoji reset
+async function handleMapEmoji(message, body) {
+  const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  if (!setup.mapBoard?.channelId) return reply('⚠️ Chưa có bảng. Chạy `mapboard #kênh` trước.');
+  if (/^reset$/i.test(body)) {
+    delete setup.mapBoard.emojis;
+  } else {
+    const m = body.match(/^(ok|beta|soon|title)\s+(\S+)$/i);
+    if (!m || !MAP_EMOJI_RE.test(m[2])) {
+      return reply('❌ Cú pháp: `mapemoji ok <emoji>` (hoặc `beta` / `soon` / `title`). Emoji động dán dạng `<a:tên:id>`. Đặt lại mặc định: `mapemoji reset`.');
+    }
+    (setup.mapBoard.emojis ||= {})[m[1].toLowerCase()] = m[2];
+  }
+  saveSetup();
+  await refreshMapBoard(message.guild);
+  return reply('✅ Đã cập nhật emoji cho bảng.');
+}
+
+async function refreshMapBoard(guild) {
+  const b = setup.mapBoard;
+  if (!b?.channelId) return null;
+  const channel = await guild.channels.fetch(b.channelId).catch(() => null);
+  if (!channel) return null;
+  const payload = { embeds: [renderMapBoard(guild)], allowedMentions: { parse: [] } };
+  const msg = b.messageId && await channel.messages.fetch(b.messageId).catch(() => null);
+  if (msg) { await msg.edit(payload).catch(() => {}); return msg; }
+  const sent = await safeSend(channel, payload, 'MAPBOARD');
+  if (sent) { b.messageId = sent.id; saveSetup(); }
+  return sent;
+}
+
+async function createMapBoard(message, arg) {
+  const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  const channel = arg ? await resolveChannel(message.guild, arg) : message.channel;
+  if (!channel) return reply(`❌ Không tìm thấy kênh **${arg}**.`);
+  const old = setup.mapBoard;
+  if (old?.channelId && old.messageId) {
+    const oc = await message.guild.channels.fetch(old.channelId).catch(() => null);
+    await oc?.messages.delete(old.messageId).catch(() => {});
+  }
+  setup.mapBoard = { channelId: channel.id, messageId: null, maps: old?.maps || [] };
+  const sent = await refreshMapBoard(message.guild);
+  return reply(sent ? `✅ Đã tạo bảng map ở ${channel}. Dùng \`map Tên ok | Sea 1 ok | Sea 2 soon\` để thêm/sửa.` : '❌ Không gửi được bảng (thiếu quyền?).');
+}
+
+async function handleMapCommand(message, body) {
+  const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  if (!setup.mapBoard?.channelId) return reply('⚠️ Chưa có bảng. Chạy `mapboard #kênh` trước.');
+  const maps = setup.mapBoard.maps ||= [];
+  const del = body.match(/^(?:xoa|xóa|del|delete|remove)\s+(.+)$/i);
+  if (del) {
+    const i = maps.findIndex(m => m.name.toLowerCase() === del[1].trim().toLowerCase());
+    if (i < 0) return reply(`❌ Không thấy map **${del[1].trim()}** trên bảng.`);
+    const [gone] = maps.splice(i, 1);
+    saveSetup();
+    await refreshMapBoard(message.guild);
+    return reply(`🗑️ Đã xóa **${gone.name}**.`);
+  }
+  const spec = parseMapSpec(body);
+  if (!spec) {
+    return reply('❌ Cú pháp: `map Rock Fruit ok | Sea 1 ok | Sea 2 soon` (ok = ✅ · beta = ❕ · soon = ❔). Xóa: `map xoa Rock Fruit`.');
+  }
+  const i = maps.findIndex(m => m.name.toLowerCase() === spec.name.toLowerCase());
+  if (i >= 0) maps[i] = spec; else maps.push(spec);
+  saveSetup();
+  await refreshMapBoard(message.guild);
+  return reply(`✅ ${i >= 0 ? 'Đã sửa' : 'Đã thêm'} **${spec.name}**.`);
+}
+
 // Điều phối lệnh khi admin tag bot. Trả về true nếu đã xử lý.
 async function handleAdminCommand(message, text, allowAI) {
+  if (/^test$/i.test(text)) {
+    const ch = await sendBoostAnnouncement(message.guild, message.member, true);
+    await message.reply({ content: ch ? `✅ Đã gửi thử thông báo boost vào ${ch}.` : '❌ Không gửi được (không có kênh `boost`/kênh hệ thống hoặc thiếu quyền).', allowedMentions: { parse: [] } }).catch(() => {});
+    return true;
+  }
+  const mapBoardCmd = text.match(/^mapboard\b\s*([\s\S]*)$/i);
+  if (mapBoardCmd) { await createMapBoard(message, mapBoardCmd[1].trim()); return true; }
+  const mapEmojiCmd = text.match(/^mapemoji\b\s*([\s\S]*)$/i);
+  if (mapEmojiCmd) { await handleMapEmoji(message, mapEmojiCmd[1].trim()); return true; }
+  const mapCmd = text.match(/^map\b\s*([\s\S]*)$/i);
+  if (mapCmd) { await handleMapCommand(message, mapCmd[1].trim()); return true; }
   const scriptNotice = text.match(/^thongbaoSCRIPT\b\s*([\s\S]*)$/i);
   if (/^help$/i.test(text)) { await message.channel.send({ embeds: [buildHelpEmbed('vi')], components: [helpRow('vi')] }).catch(() => {}); return true; }
   if (/^setup\s*k[eê]nh\s*cmd$/i.test(text)) { await setupCmdChannel(message); return true; }
@@ -1449,6 +1603,8 @@ const COMMANDS = [
   new SlashCommandBuilder().setName('ketthuc-noitu').setDescription('🛑 Kết thúc nối từ'),
   new SlashCommandBuilder().setName('bxh-noitu').setDescription('🏆 BXH nối từ'),
   new SlashCommandBuilder().setName('reset-chat').setDescription('🧹 Xóa bộ nhớ chat'),
+  new SlashCommandBuilder().setName('vote').setDescription('👀 Xem ai đã vote trong một bình chọn')
+    .addStringOption(o => o.setName('link').setDescription('Link tin nhắn bình chọn (bỏ trống = poll mới nhất)').setRequired(false)),
   new SlashCommandBuilder().setName('help-bot').setDescription('❓ Hướng dẫn sử dụng'),
 ].map(c => c.toJSON());
 
@@ -1505,6 +1661,47 @@ async function handleRoleButton(i) {
   }
 }
 
+// Danh sách người đã vote (dùng cho /vote)
+async function buildPollVotersEmbed(guild, poll) {
+  const votes = poll.votes || {};
+  const allIds = Object.keys(votes);
+  const names = {};
+  for (let k = 0; k < allIds.length; k += 100) {
+    const got = await guild.members.fetch({ user: allIds.slice(k, k + 100) }).catch(() => null);
+    got?.forEach(m => { names[m.id] = m.displayName; });
+  }
+  const esc = t => t.replace(/([\\*_~|`>])/g, '\\$1');
+  const emojis = poll.emojis || DEFAULT_EMOJIS;
+  const budget = Math.floor(3400 / poll.options.length);
+  const lines = poll.options.map((opt, idx) => {
+    const ids = allIds.filter(u => votes[u] === idx);
+    let list = '', shown = 0;
+    for (const u of ids) {
+      const t = (shown ? ', ' : '') + (names[u] ? esc(names[u]) : `<@${u}>`);
+      if (list.length + t.length > budget) break;
+      list += t; shown++;
+    }
+    if (shown < ids.length) list += `… +${ids.length - shown} more`;
+    return `${emojiText(emojis[idx])} **${opt}** — ${ids.length}\n${list || '—'}`;
+  }).join('\n\n');
+  return new EmbedBuilder()
+    .setColor('#FF0000')
+    .setTitle('👀 Who voted')
+    .setDescription(`### ${poll.question}\n\n${lines}`.slice(0, 4000))
+    .setFooter({ text: `${allIds.length} voters` });
+}
+
+// Slash: /vote link:<link tin nhắn bình chọn> (bỏ trống = poll mới nhất) — chỉ người dùng lệnh thấy
+async function handleVoteCommand(i) {
+  await i.deferReply({ flags: EPH });
+  const arg = (i.options.getString('link') || '').trim();
+  const id = arg.match(/(\d{15,25})[\/>]*$/)?.[1];
+  const all = Object.entries(polls).filter(([, p]) => i.guild.channels.cache.has(p.channelId));
+  const found = arg ? all.find(([k, p]) => k === id || p.messageId === id) : all[all.length - 1];
+  if (!found) return i.editReply({ content: '❌ Poll not found. Paste the poll message link (or leave it empty for the latest poll).' });
+  return i.editReply({ embeds: [await buildPollVotersEmbed(i.guild, found[1])], allowedMentions: { parse: [] } });
+}
+
 async function handlePollVote(i) {
   const [, pollId, idx] = i.customId.split(':');
   const poll = polls[pollId], opt = Number(idx);
@@ -1518,7 +1715,7 @@ async function handlePollVote(i) {
   poll.votes[i.user.id] = opt;
   savePolls();
   try {
-    await i.message.edit({ embeds: [buildPollEmbed(poll)], components: [buildPollRow(pollId, poll)] });
+    await i.message.edit({ embeds: [buildPollEmbed(poll)], components: buildPollRows(pollId, poll) });
     await i.editReply({ content: `✅ You have voted: **${poll.options[opt]}**` });
   } catch (e) {
     console.error('Lỗi xử lý vote:', e.message);
@@ -1636,6 +1833,7 @@ function wordChainGate(fn) {
 const needGame = fn => (i, s) => (s.active ? fn(i, s) : i.reply(eph('❌ Hiện không có ván nối từ nào!')));
 
 const SLASH_HANDLERS = {
+  vote: adminOnly(handleVoteCommand),
   'caprole-admin': handleCapRoleAdmin,
 
   'reset-chat': i => { chatHistory.delete(i.channelId); return i.reply(eph('🧹 Đã xóa bộ nhớ chat!')); },
@@ -1769,20 +1967,29 @@ client.on('guildMemberRemove', async member => {
   } catch (e) { console.error('Lỗi guildMemberRemove:', e.message); }
 });
 
+// Đăng lời chúc mừng boost + tag role. Trả về kênh đã gửi (hoặc null). isTest = gửi thử bằng lệnh `test`.
+async function sendBoostAnnouncement(guild, member, isTest = false) {
+  const channel = findChannelByName(guild, BOOST_CHANNEL_NAME) || guild.systemChannel;
+  if (!channel) return null;
+  const embed = new EmbedBuilder()
+    .setTitle('🚀 CHÚC MỪNG ĐÃ TĂNG CƯỜNG MÁY CHỦ')
+    .setDescription(`**${member.user.username}** vừa boost server **${guild.name}**!\n\n🌟 **Cấp boost:** Level ${guild.premiumTier}\n📊 **Số boost:** ${guild.premiumSubscriptionCount}`)
+    .setColor('#FF69B4')
+    .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+    .setFooter({ text: 'Cảm ơn bạn đã ủng hộ server!', iconURL: guild.iconURL() })
+    .setTimestamp();
+  const sent = await channel.send({
+    content: `${isTest ? '🧪 **TEST** — ' : ''}🎉 Chúc mừng ${member} đã tăng cường máy chủ! 🚀\n<@&${BOOST_PING_ROLE_ID}> vừa có người tăng cường máy chủ!`,
+    embeds: [embed],
+    allowedMentions: { users: [member.id], roles: [BOOST_PING_ROLE_ID] },
+  }).catch(() => null);
+  return sent ? channel : null;
+}
+
 client.on('guildMemberUpdate', async (oldM, newM) => {
   try {
     if (oldM.premiumSince || !newM.premiumSince) return;
-    const guild = newM.guild;
-    const channel = findChannelByName(guild, BOOST_CHANNEL_NAME);
-    if (!channel) return;
-    const embed = new EmbedBuilder()
-      .setTitle('🚀 CẢM ƠN BẠN ĐÃ BOOST SERVER')
-      .setDescription(`**${newM.user.username}** vừa boost server **${guild.name}**!\n\n🌟 **Cấp boost:** Level ${guild.premiumTier}\n📊 **Số boost:** ${guild.premiumSubscriptionCount}`)
-      .setColor('#FF69B4')
-      .setThumbnail(newM.user.displayAvatarURL({ size: 256 }))
-      .setFooter({ text: 'Cảm ơn bạn đã ủng hộ server!', iconURL: guild.iconURL() })
-      .setTimestamp();
-    await channel.send({ content: `🎉 Cảm ơn ${newM} đã boost!`, embeds: [embed] }).catch(() => {});
+    await sendBoostAnnouncement(newM.guild, newM);
   } catch (e) { console.error('Lỗi guildMemberUpdate:', e.message); }
 });
 
@@ -1808,18 +2015,35 @@ async function handleChatChannel(message) {
   } catch (e) { console.error('Lỗi chat:', e.message); }
 }
 
+// Chỉ người có role này mới được tag bot; tag sai → tắt tiếng
+const BOT_TAG_ROLE_ID = '1578422116443750472';
+const BOT_TAG_PUNISH_MS = 30 * 60e3;
+async function punishBotTag(message) {
+  const muted = await message.member.timeout(BOT_TAG_PUNISH_MS, 'Tagged the bot without the required role').then(() => true).catch(() => false);
+  await message.delete().catch(() => {});
+  if (!muted) return;
+  const notice = await message.channel.send({
+    content: `🔇 <@${message.author.id}> đã bị tắt tiếng 30 phút vì tag bot khi không có quyền.`,
+    allowedMentions: { parse: [] },
+  }).catch(() => null);
+  if (notice) setTimeout(() => notice.delete().catch(() => {}), 10e3);
+}
+
 client.on('messageCreate', async message => {
   // Kênh lệnh: tin nhắn của bot tự xóa (trừ bảng lệnh), tin nhắn người dùng xóa sau khi xử lý xong
   const inCmdChannel = !!message.guild && !!setup.cmdChannelId && message.channelId === setup.cmdChannelId;
   if (inCmdChannel && message.author.bot) {
     if (message.author.id === client.user.id && message.embeds[0]?.title !== '📖 BẢNG LỆNH') {
-      setTimeout(() => message.delete().catch(() => {}), message.components.length || (message.content.includes('**#') || /^(?:🛡️|🎬)/.test(message.content)) ? 5 * 60e3 : 5e3);
+      setTimeout(() => message.delete().catch(() => {}), message.components.length || (message.content.includes('**#') || /^(?:🛡️|🎬|👀)/.test(message.content)) ? 5 * 60e3 : 5e3);
     }
     return;
   }
   try {
     if (message.author.bot || !message.guild) return;
     const mentioned = botMention().test(message.content);
+    if (mentioned && message.member && message.author.id !== message.guild.ownerId && !message.member.roles.cache.has(BOT_TAG_ROLE_ID)) {
+      return void await punishBotTag(message);
+    }
     const text = message.content.replace(botMention(), '').trim().normalize('NFC');
     const inWordChain = isWordChainChannel(message.channelId);
     const inChat = message.channelId === setup.chatChannelId;
@@ -1851,17 +2075,6 @@ client.on('messageCreate', async message => {
   } catch (e) { console.error('⚠️ Lỗi messageCreate:', e.message); }
   finally { if (inCmdChannel) message.delete().catch(() => {}); }
 });
-
-client.on('shardReady', id => console.log(`[Discord] Shard ${id} READY`));
-client.on('shardError', (error, id) =>
-  console.error(`[Discord] Shard ${id} error:`, error.message)
-);
-client.on('shardDisconnect', (event, id) =>
-  console.error(`[Discord] Shard ${id} disconnected:`, event.code, event.reason)
-);
-client.on('error', error =>
-  console.error('[Discord] Client error:', error.message)
-);
 
 // ============================================================
 // KHI BOT ONLINE
@@ -1900,17 +2113,11 @@ client.on('guildCreate', async guild => {
 });
 
 const discordToken = process.env.DISCORD_TOKEN?.trim();
-
-console.log('[Startup] Có DISCORD_TOKEN:', Boolean(discordToken));
-
 if (!discordToken) {
-  console.error('DISCORD_TOKEN bị thiếu. Hãy thêm trong Render → Environment.');
+  console.error('DISCORD_TOKEN is missing. Add it in Render → Environment.');
   process.exit(1);
 }
-
-client.login(discordToken)
-  .then(() => console.log('[Discord] Lệnh login đã hoàn tất; đang chờ sự kiện READY.'))
-  .catch(error => {
-    console.error('[Discord] Đăng nhập thất bại:', error.message);
-    process.exit(1);
-  });
+client.login(discordToken).catch(e => {
+  console.error('Discord login failed:', e.message);
+  process.exit(1);
+});
