@@ -696,18 +696,22 @@ async function configureMentionRule(message, m, isEveryone) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return reply('❌ Ngưỡng phải nằm trong khoảng 1–100 lần.');
   const exemptText = (isEveryone ? m[2] : m[3]) || '';
   const exemptUserIds = [...exemptText.matchAll(/<@!?(\d{15,25})>/g)].map(x => x[1]);
+  const exemptRoleIds = [...exemptText.matchAll(/<@&(\d{15,25})>/g)].map(x => x[1]);
   // Hỗ trợ gõ chữ thường: "@owner" / "chủ server" / "@tênngườidùng" (khi không chọn từ gợi ý của Discord)
   for (const [, raw] of exemptText.replace(/<@!?\d+>/g, ' ').matchAll(/@?([^\s,;@]+)/g)) {
     const name = raw.toLowerCase();
+    const roleByName = message.guild.roles.cache.find(r => r.name.toLowerCase() === name);
+    if (roleByName) { exemptRoleIds.push(roleByName.id); continue; }
     if (/^(owner|chủ|chu)$/.test(name)) { exemptUserIds.push(message.guild.ownerId); continue; }
     const found = (await message.guild.members.fetch({ query: raw, limit: 1 }).catch(() => null))?.first();
     if (found) exemptUserIds.push(found.id);
   }
   exemptUserIds.splice(0, exemptUserIds.length, ...unique(exemptUserIds));
+  exemptRoleIds.splice(0, exemptRoleIds.length, ...unique(exemptRoleIds));
 
   let rule, desc;
   if (isEveryone) {
-    rule = { type: 'everyone', targetId: 'everyone', limit, exemptUserIds };
+    rule = { type: 'everyone', targetId: 'everyone', limit, exemptUserIds, exemptRoleIds };
     desc = 'mọi người được tag';
   } else {
     const parsed = m[1].match(/^<@(&|!?)(\d{15,25})>$/);
@@ -717,7 +721,7 @@ async function configureMentionRule(message, m, isEveryone) {
       ? message.guild.roles.cache.has(targetId)
       : await message.guild.members.fetch(targetId).catch(() => null);
     if (!exists) return reply(type === 'role' ? '❌ Không tìm thấy role được tag.' : '❌ Người được tag không ở trong server này.');
-    rule = { type, targetId, limit, exemptUserIds };
+    rule = { type, targetId, limit, exemptUserIds, exemptRoleIds };
     desc = type === 'role' ? `<@&${targetId}>` : `<@${targetId}>`;
   }
 
@@ -726,7 +730,7 @@ async function configureMentionRule(message, m, isEveryone) {
   if (idx >= 0) setup.roleMentionRules[idx] = rule; else setup.roleMentionRules.push(rule);
   saveSetup();
 
-  return reply(`✅ Đã cấu hình ${desc}: vượt quá **${limit} lần** trong một tin nhắn hoặc trong 60 giây sẽ bị timeout **30 phút**.\n🛡️ Danh sách miễn trừ: ${exemptUserIds.length ? exemptUserIds.map(id => `<@${id}>`).join(', ') : 'không có'}`);
+  return reply(`✅ Đã cấu hình ${desc}: vượt quá **${limit} lần** trong một tin nhắn hoặc trong 60 giây sẽ bị timeout **30 phút**.\n🛡️ Danh sách miễn trừ: ${[...exemptUserIds.map(id => `<@${id}>`), ...exemptRoleIds.map(id => `<@&${id}>`)].join(', ') || 'không có'}`);
 }
 
 const roleMentionHistory = new Map();
@@ -758,7 +762,8 @@ async function checkMentionSpam(message) {
 
   for (const rule of setup.roleMentionRules) {
     const limit = Number(rule.limit);
-    if (!Number.isInteger(limit) || limit < 1 || (rule.exemptUserIds || []).includes(message.author.id)) continue;
+    if (!Number.isInteger(limit) || limit < 1 || (rule.exemptUserIds || []).includes(message.author.id)
+      || (rule.exemptRoleIds || []).some(id => message.member?.roles.cache.has(id))) continue;
     const type = rule.type || 'role', targetId = rule.targetId || rule.roleId;
     const count = type === 'everyone' ? mentions.length : mentions.filter(m => m.type === type && m.id === targetId).length;
     if (!count) continue;
