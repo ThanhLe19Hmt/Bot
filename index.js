@@ -689,6 +689,24 @@ async function runModeration(message, act) {
   return say(results.join('\n'));
 }
 
+// "@Bot role? @user": cấp ngẫu nhiên 1 role trong danh sách mà người đó chưa có
+const RANDOM_ROLE_IDS = ['1562306371595280434', '1577844008573739048', '1579360659915939950', '1579361058550718464'];
+async function giveRandomRole(message, userId) {
+  const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  const member = await message.guild.members.fetch(userId).catch(() => null);
+  if (!member) return reply('❌ Người được tag không ở trong server này.');
+  const pool = RANDOM_ROLE_IDS.filter(id => message.guild.roles.cache.has(id) && !member.roles.cache.has(id));
+  if (!pool.length) return reply(`⚠️ <@${userId}> đã có tất cả role trong danh sách.`);
+  const roleId = pool[Math.floor(Math.random() * pool.length)];
+  try {
+    await member.roles.add(roleId, `Random role bởi ${message.author.tag}`);
+    return reply(`🎲 Đã random và cấp role <@&${roleId}> cho <@${userId}>!`);
+  } catch (e) {
+    console.error('Lỗi random role:', e.message);
+    return reply(`❌ Không thể cấp role: \`${e.message}\` (kiểm tra quyền Manage Roles và thứ tự role của bot).`);
+  }
+}
+
 // Cấu hình chống spam tag: "@Bot tag @Vua 5 lần lách @123" / "@Bot tag mọi người 1 lần"
 async function configureMentionRule(message, m, isEveryone) {
   const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
@@ -1555,6 +1573,9 @@ async function handleAdminCommand(message, text, allowAI) {
   if (/^addicon\b/i.test(text)) { await createIconPanel(message, text); return true; }
 
   if (/^addrole\b/i.test(text) && text.includes('|')) { await createRolePanel(message, text); return true; }
+
+  const randRole = text.match(/^role\s*\?\s*<@!?(\d{15,25})>/i);
+  if (randRole) { await giveRandomRole(message, randRole[1]); return true; }
 
   const tagRule = text.match(/^tag\s+(<@(?:&|!?)\d{15,25}>)\s+(\d+)\s*lần(?:\s*\/?\s*lách\s*:?\s*(.+?))?[.!]?$/i);
   const tagAll = text.match(/^tag\s+(?:mọi\s+người|all)\s+(\d+)\s*lần(?:\s*\/?\s*lách\s*:?\s*(.+?))?[.!]?$/i);
