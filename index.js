@@ -51,8 +51,11 @@ const MEDALS = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️�
 const EPH = 64;
 const eph = content => ({ content, flags: EPH });
 
+// Render: gắn Persistent Disk (vd. /data) rồi đặt biến môi trường DATA_DIR=/data để không mất dữ liệu khi restart/deploy
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) { console.error('Không tạo được DATA_DIR:', e.message); }
 const FILES = ['setup', 'polls', 'role-panels', 'icon-panels', 'pending_messages']
-  .reduce((o, n) => ({ ...o, [n]: path.join(__dirname, `${n}.json`) }), {});
+  .reduce((o, n) => ({ ...o, [n]: path.join(DATA_DIR, `${n}.json`) }), {});
 
 const TEMPLATES = [
   { id: 'baotri', name: '🔧 Bảo trì server', content: 'Server sẽ bảo trì từ 22:00 đến 00:00 hôm nay để nâng cấp hệ thống. Mọi người chú ý không nhắn tin trong thời gian này nhé!' },
@@ -691,7 +694,16 @@ async function configureMentionRule(message, m, isEveryone) {
   const reply = content => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
   const limit = Number(isEveryone ? m[1] : m[2]);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return reply('❌ Ngưỡng phải nằm trong khoảng 1–100 lần.');
-  const exemptUserIds = [...((isEveryone ? m[2] : m[3]) || '').matchAll(/<@!?(\d{15,25})>/g)].map(x => x[1]);
+  const exemptText = (isEveryone ? m[2] : m[3]) || '';
+  const exemptUserIds = [...exemptText.matchAll(/<@!?(\d{15,25})>/g)].map(x => x[1]);
+  // Hỗ trợ gõ chữ thường: "@owner" / "chủ server" / "@tênngườidùng" (khi không chọn từ gợi ý của Discord)
+  for (const [, raw] of exemptText.replace(/<@!?\d+>/g, ' ').matchAll(/@?([^\s,;@]+)/g)) {
+    const name = raw.toLowerCase();
+    if (/^(owner|chủ|chu)$/.test(name)) { exemptUserIds.push(message.guild.ownerId); continue; }
+    const found = (await message.guild.members.fetch({ query: raw, limit: 1 }).catch(() => null))?.first();
+    if (found) exemptUserIds.push(found.id);
+  }
+  exemptUserIds.splice(0, exemptUserIds.length, ...unique(exemptUserIds));
 
   let rule, desc;
   if (isEveryone) {
@@ -1593,7 +1605,6 @@ const COMMANDS = [
   new SlashCommandBuilder().setName('setup-noitu').setDescription('🎮 Tự động tạo kênh nối từ'),
   new SlashCommandBuilder().setName('setup-noitu-reset').setDescription('🔄 Reset setup kênh nối từ'),
   new SlashCommandBuilder().setName('setup-noitu-info').setDescription('ℹ️ Xem kênh nối từ'),
-  new SlashCommandBuilder().setName('tao-chat-bot').setDescription('💬 Tạo kênh chat với bot'),
   new SlashCommandBuilder().setName('thongbao').setDescription('📢 Gửi thông báo')
     .addStringOption(o => o.setName('noidung').setDescription('Nội dung (gõ để xem gợi ý)').setAutocomplete(true).setRequired(true))
     .addChannelOption(o => o.setName('kenh').setDescription('Chọn kênh gửi thông báo').addChannelTypes(...TEXT_TYPES).setRequired(false))
@@ -1856,12 +1867,6 @@ const SLASH_HANDLERS = {
       { name: '🆔 ID', value: `\`${setup.wordChainChannelId}\`` })] });
   },
 
-  'tao-chat-bot': adminOnly(i => createSetupChannel(i, {
-    key: 'chatChannelId', name: '💬┃chat-với-bot', topic: `Chat trực tiếp với ${BOT_NAME} (không cần tag) — chỉ thành viên có role ≥ bot mới chat được`,
-    intro: 'Tạo kênh chat với bot', embedTitle: `💬 ĐÃ TẠO KÊNH CHAT VỚI ${BOT_NAME.toUpperCase()}`,
-    embedBody: '• Chat trực tiếp, không cần tag bot\n• Chỉ thành viên có role **cao hơn hoặc bằng bot** mới chat được',
-  })),
-
   thongbao: adminOnly(async i => {
     await i.deferReply({ flags: EPH });
     const target = i.options.getChannel('kenh') || findNotificationChannel(i.guild);
@@ -1893,7 +1898,7 @@ const SLASH_HANDLERS = {
     .setDescription(leaderboard(s.scores, 10)).addFields({ name: '🎯 Từ hiện tại', value: `\`${s.currentWord || '(chưa có)'}\`` }).setColor('#FFD700').setTimestamp()] }))),
 
   'help-bot': i => i.reply({ flags: EPH, embeds: [new EmbedBuilder().setTitle(`📖 HƯỚNG DẪN ${BOT_NAME.toUpperCase()}`).setColor('#5865F2').addFields(
-    { name: '💬 Trò chuyện', value: `Chat trong kênh chat với bot (tạo bằng \`/tao-chat-bot\`).` },
+    { name: '💬 Trò chuyện', value: `Chat trong kênh chat với bot.` },
     { name: '🔨 Quản trị (Chủ server / Admin)', value: '`@bot ban @user [lý do]`\n`@bot kick @user [lý do]`\n`@bot timeout @user 10m [lý do]`\n`@bot unban @user`\n`@bot cấp role @Role cho @user`' },
     { name: '📊 Bầu chọn', value: '`@bot bau <câu hỏi> | ✅Lựa chọn 1 | ❌Lựa chọn 2 | <GIF URL> | #kênh | Time 3 day`\nKênh mặc định nếu bỏ trống; `Time` nhận `30m`, `1H`, `3 day`, `1d 12h`.' },
     { name: '📢 Thông báo', value: '`/thongbao`' },
@@ -2029,6 +2034,22 @@ async function punishBotTag(message) {
   if (notice) setTimeout(() => notice.delete().catch(() => {}), 10e3);
 }
 
+// Tag role bị giới hạn: không có 1 trong các role cho phép → xóa tin, tắt tiếng 1 ngày, báo vào kênh log
+const PROTECTED_ROLE_ID = '1575166640318976060';
+const PROTECTED_ROLE_ALLOWED = ['1575159743838822561', '1578422116443750472'];
+const PROTECTED_ROLE_PUNISH_MS = 864e5;
+const PROTECTED_ROLE_LOG_CHANNEL_ID = '1579337817174183976';
+async function punishProtectedRoleTag(message) {
+  await message.delete().catch(() => {});
+  const muted = await message.member.timeout(PROTECTED_ROLE_PUNISH_MS, 'Tagged a protected role without permission').then(() => true).catch(() => false);
+  const log = await client.channels.fetch(PROTECTED_ROLE_LOG_CHANNEL_ID).catch(() => null);
+  if (!log?.isTextBased()) return;
+  await log.send({
+    content: `🔇 <@${message.author.id}> đã tag role <@&${PROTECTED_ROLE_ID}> trong <#${message.channelId}> khi không có quyền. Tin nhắn đã bị xóa${muted ? ' và bị tắt tiếng 1 ngày' : ' (⚠️ không thể tắt tiếng, kiểm tra quyền/thứ tự role của bot)'}.`,
+    allowedMentions: { users: [message.author.id] },
+  }).catch(() => {});
+}
+
 client.on('messageCreate', async message => {
   // Kênh lệnh: tin nhắn của bot tự xóa (trừ bảng lệnh), tin nhắn người dùng xóa sau khi xử lý xong
   const inCmdChannel = !!message.guild && !!setup.cmdChannelId && message.channelId === setup.cmdChannelId;
@@ -2043,6 +2064,11 @@ client.on('messageCreate', async message => {
     const mentioned = botMention().test(message.content);
     if (mentioned && message.member && message.author.id !== message.guild.ownerId && !message.member.roles.cache.has(BOT_TAG_ROLE_ID)) {
       return void await punishBotTag(message);
+    }
+    if (message.member && message.author.id !== message.guild.ownerId
+      && (message.mentions.roles.has(PROTECTED_ROLE_ID) || message.content.includes(`<@&${PROTECTED_ROLE_ID}>`))
+      && !PROTECTED_ROLE_ALLOWED.some(id => message.member.roles.cache.has(id))) {
+      return void await punishProtectedRoleTag(message);
     }
     const text = message.content.replace(botMention(), '').trim().normalize('NFC');
     const inWordChain = isWordChainChannel(message.channelId);
